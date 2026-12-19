@@ -62,7 +62,7 @@ const corner = (x: number, y: number, z: number): Point => [CENTER_X + (x - y) *
 const wall = (x1: number, y1: number, x2: number, y2: number) =>
   toPoints([corner(x1, y1, RIM), corner(x2, y2, RIM), corner(x2, y2, FLOOR), corner(x1, y1, FLOOR)]);
 
-function OpenBox({ isLoading }: { isLoading: boolean }) {
+function OpenBox() {
   return (
     <div className="box-pic">
       <svg
@@ -83,7 +83,7 @@ function OpenBox({ isLoading }: { isLoading: boolean }) {
         <Slab type="process" y={248} />
         <Slab type="scope" y={124} />
       </svg>
-      <div className="box-cat"><CatLoader isLoading={isLoading} /></div>
+      <div className="box-cat"><CatLoader /></div>
     </div>
   );
 }
@@ -116,7 +116,7 @@ export default function StartScreen({ isLoading }: { isLoading: boolean }) {
 
         <div className="box-wrap">
           <div className="box-art">
-            <OpenBox isLoading={isLoading} />
+            <OpenBox />
             <svg aria-hidden="true" className="box-pic box-lead" viewBox={`0 ${VIEW_TOP} 410 686`}>
               {BLOCKS.map((b) => (
                 <line key={b.type} x1={b.edge + 6} x2="404" y1={b.y} y2={b.y} style={{ stroke: `var(--accent-${b.type})` }} strokeWidth="1.5" />

@@ -339,17 +339,11 @@ pre, code {
 [aria-checked="true"] .switch { background: var(--ink); border-color: var(--ink); }
 [aria-checked="true"] .switch::before { background: var(--canvas); transform: translateX(16px); }
 
-/* ── Cat ───────────────────────────────────────────────────────── */
-.cat-walk .cat-a { animation: cat-a 0.44s steps(1) infinite; }
-.cat-walk .cat-b { animation: cat-b 0.44s steps(1) infinite; }
-@keyframes cat-a { 0% { opacity: 1; } 50% { opacity: 0; } }
-@keyframes cat-b { 0% { opacity: 0; } 50% { opacity: 1; } }
-
 /* ── Start screen ──────────────────────────────────────────────── */
 .box-wrap { container-type: inline-size; flex: 1 1 600px; max-width: 610px; min-width: 0; }
 .box-art { position: relative; height: 686px; }
 .box-pic { position: absolute; left: 0; top: 0; width: 410px; height: 686px; }
-.box-cat { position: absolute; left: 36.6%; top: 1.2%; width: 26.8%; height: 10.8%; }
+.box-cat { position: absolute; left: 36.6%; bottom: 85.8%; width: 26.8%; aspect-ratio: 1; }
 .box-label { position: absolute; left: 414px; width: 196px; }
 .box-label .box-mini { display: none; }
 @container (max-width: 599px) {
@@ -363,5 +357,5 @@ pre, code {
 
 @media (prefers-reduced-motion: reduce) {
   .switch::before { transition: none; }
-  .cat-walk .cat-a, .cat-walk .cat-b, .animate-fade-in { animation: none; }
+  .animate-fade-in { animation: none; }
 }
