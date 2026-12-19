@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { ConceptCard } from "@/lib/types";
+import { Chevron } from "@/components/NodeGlyph";
 import CodeBlock from "@/components/CodeBlock";
 
 interface ConceptsSidebarProps {
@@ -18,6 +19,7 @@ interface ConceptsSidebarProps {
   onPanelDragStart: (id: string) => void;
   onPanelDragOver: (id: string) => void;
   onPanelDrop: () => void;
+  isTray?: boolean;
 }
 
 type FilterLevel = "all" | "beginner" | "intermediate" | "advanced";
@@ -25,7 +27,7 @@ type FilterLevel = "all" | "beginner" | "intermediate" | "advanced";
 const LEVELS: { value: FilterLevel; label: string }[] = [
   { value: "all", label: "All" },
   { value: "beginner", label: "Beginner" },
-  { value: "intermediate", label: "Inter." },
+  { value: "intermediate", label: "Intermediate" },
   { value: "advanced", label: "Advanced" },
 ];
 
@@ -51,17 +53,17 @@ function CodeSnippet({
     <button
       className={`w-full text-left rounded border transition-colors group ${
         isActive
-          ? "border-[#444] bg-[#1a1a1a]"
-          : "border-[#1e1e1e] bg-[#0d0d0d] hover:border-[#333] hover:bg-[#141414]"
+          ? "border-edge bg-raised"
+          : "border-line bg-canvas hover:border-edge hover:bg-raised"
       }`}
       onClick={() => { onNodeSelect?.(nodeId); onScrollRequest?.(); }}
       title="Jump to in code"
     >
       {/* snippet header */}
-      <div className={`flex items-center justify-between px-2.5 py-1.5 border-b ${isActive ? "border-[#333]" : "border-[#1e1e1e] group-hover:border-[#2a2a2a]"}`}>
-        <span className="text-[11px] font-mono tracking-widest text-[#999]">IN THIS CODE</span>
-        <span className={`text-[11px] font-mono transition-colors ${isActive ? "text-[#bbb]" : "text-[#888] group-hover:text-[#bbb]"}`}>
-          {isActive ? "↑ active" : "↗ jump"}
+      <div className={`flex items-center justify-between px-2.5 py-1.5 border-b ${isActive ? "border-edge" : "border-line group-hover:border-line"}`}>
+        <span className="text-[14px] text-mute">In this code</span>
+        <span className={`text-[14px] transition-colors ${isActive ? "text-soft" : "text-mute group-hover:text-ink"}`}>
+          {isActive ? "Selected" : "Show in code"}
         </span>
       </div>
 
@@ -96,22 +98,22 @@ function ConceptCardItem({
   useEffect(() => { if (!panelOpen) setExpanded(false); }, [panelOpen]);
 
   return (
-    <div className="rounded-lg border border-[#222] bg-[#111] overflow-hidden">
+    <div className="border-b border-line">
       {/* Header — always visible, clicking expands */}
       <button
-        className="w-full text-left px-3 pt-3 pb-2 flex items-start justify-between gap-2 hover:bg-white/[0.02] transition-colors"
+        className="w-full text-left px-4 pt-3.5 pb-2 flex items-start justify-between gap-2 hover:bg-raised transition-colors"
         onClick={() => { const next = !expanded; setExpanded(next); if (next) onCardExpand?.(); }}
       >
-        <h4 className="text-sm font-semibold text-white leading-tight">{concept.title}</h4>
+        <h4 className="text-[15px] font-bold text-ink leading-[21px]">{concept.title}</h4>
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-[11px] font-mono tracking-wider px-1.5 py-0.5 rounded bg-[#222] text-[#999]">
-            {concept.difficulty.toUpperCase()}
+          <span className="text-[14px] text-mute">
+            {concept.difficulty[0].toUpperCase() + concept.difficulty.slice(1)}
           </span>
           <a
             href={`https://www.google.com/search?q=${encodeURIComponent(concept.title + " examples")}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[#888] transition-colors"
+            className="text-mute transition-colors"
             onMouseEnter={(e) => (e.currentTarget.style.color = "var(--accent-process)")}
             onMouseLeave={(e) => (e.currentTarget.style.color = "")}
             onClick={(e) => e.stopPropagation()}
@@ -122,7 +124,7 @@ function ConceptCardItem({
               <line x1="7.8" y1="7.8" x2="11" y2="11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
             </svg>
           </a>
-          <span className="text-[#888] text-[12px]">{expanded ? "▴" : "▾"}</span>
+          <span className="text-mute text-[12px]"><Chevron open={expanded} /></span>
         </div>
       </button>
 
@@ -130,21 +132,21 @@ function ConceptCardItem({
       {expanded && (
         <>
           {/* Principle */}
-          <div className="px-3 pb-3">
-            <p className="text-[12px] font-mono tracking-widest text-[#999] mb-1">PRINCIPLE</p>
-            <p className="text-xs text-[#bbb] leading-relaxed">{concept.principle}</p>
+          <div className="px-4 pb-3.5">
+            <p className="text-[14px] font-semibold text-mute mb-0.5">Principle</p>
+            <p className="text-[14px] text-soft leading-[21px]">{concept.principle}</p>
           </div>
 
           {/* Relevance + code snippet — darker footer */}
-          <div className="border-t border-[#1e1e1e] bg-[#0d0d0d] px-3 py-2.5 space-y-2.5">
+          <div className="px-4 pb-4 space-y-2.5">
             <div className="flex gap-2">
-              <span className="mt-0.5 shrink-0 text-[#999]">
+              <span className="mt-0.5 shrink-0 text-mute">
                 <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
                   <path d="M6 1L6 11M1 6L11 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
                   <circle cx="6" cy="6" r="2.5" stroke="currentColor" strokeWidth="1.5" />
                 </svg>
               </span>
-              <p className="text-xs text-[#999] leading-relaxed">{concept.relevance}</p>
+              <p className="text-[14px] text-mute leading-[21px]">{concept.relevance}</p>
             </div>
 
             {concept.codeSnippet && concept.nodeId && (
@@ -178,10 +180,102 @@ export default function ConceptsSidebar({
   onPanelDragStart,
   onPanelDragOver,
   onPanelDrop,
+  isTray,
 }: ConceptsSidebarProps) {
   const [filter, setFilter] = useState<FilterLevel>("all");
 
   const filtered = filter === "all" ? concepts : concepts.filter((c) => c.difficulty === filter);
+  const contentOpen = isTray ? true : isOpen;
+
+  const innerContent = (
+    <div
+      className={`flex flex-col overflow-hidden ${
+        isTray
+          ? ""
+          : `border-l border-line bg-panel transition-[width] duration-300 ${isOpen ? "max-[860px]:!w-full" : "w-11 max-[860px]:w-full"}`
+      }`}
+      style={!isTray && isOpen ? { width } : undefined}
+    >
+      {/* Toggle / drag header — sidebar only */}
+      {!isTray && (
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          onClick={onToggle}
+          draggable
+          onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; onPanelDragStart(panelId); }}
+          onDragOver={(e) => { e.preventDefault(); onPanelDragOver(panelId); }}
+          onDrop={(e) => { e.preventDefault(); onPanelDrop(); }}
+          className={`w-full flex text-mute hover:text-ink transition-colors cursor-grab active:cursor-grabbing ${isOpen ? "items-center min-h-[48px] px-4 shrink-0 text-[15px] font-semibold text-ink border-b border-line" : "justify-center items-start py-4 flex-1 text-[14px]"}`}
+          title={isOpen ? "Collapse concepts" : "Expand concepts"}
+        >
+          <span style={isOpen ? undefined : { writingMode: "vertical-rl" }}>Concepts</span>
+        </button>
+      )}
+
+      {contentOpen && (
+        <>
+          {/* Segmented control — only shown when there are concepts */}
+          {concepts.length > 0 && (
+            <div className="p-3 border-b border-line shrink-0">
+              <div role="group" aria-label="Filter by difficulty" className="flex flex-wrap gap-1.5">
+                {LEVELS.map(({ value, label }) => {
+                  const count =
+                    value === "all"
+                      ? concepts.length
+                      : concepts.filter((c) => c.difficulty === value).length;
+                  const active = filter === value;
+                  return (
+                    <button
+                      key={value}
+                      onClick={() => setFilter(value)}
+                      aria-pressed={active}
+                      className={`min-h-[36px] px-2.5 rounded border text-[14px] transition-colors ${
+                        active ? "bg-ink border-ink text-canvas" : "border-edge text-soft hover:text-ink"
+                      }`}
+                    >
+                      {label}
+                      {count > 0 && (
+                        <span className="ml-1">
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-y-auto flex-1">
+            {concepts.length === 0 ? (
+              <p className="text-[14px] text-mute text-center px-4 py-8">
+                Concepts will appear here as you analyze code
+              </p>
+            ) : filtered.length === 0 ? (
+              <p className="text-[14px] text-mute text-center px-4 py-8">
+                No {filter} concepts yet
+              </p>
+            ) : (
+              filtered.map((concept) => (
+                <ConceptCardItem
+                  key={concept.id}
+                  concept={concept}
+                  selectedNodeId={selectedNodeId}
+                  onNodeSelect={onNodeSelect}
+                  onScrollRequest={onScrollRequest}
+                  onCardExpand={onCardExpand}
+                  panelOpen={contentOpen}
+                />
+              ))
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  if (isTray) return innerContent;
 
   return (
     <div className="shrink-0 flex">
@@ -190,93 +284,7 @@ export default function ConceptsSidebar({
         className="resize-handle"
         onMouseDown={onDragStart}
       />
-
-      <div
-        className={`flex flex-col border-l border-[#222] bg-[#0a0a0a] transition-[width] duration-300 overflow-hidden ${
-          isOpen ? "" : "w-10"
-        }`}
-        style={isOpen ? { width } : undefined}
-      >
-        {/* Toggle / drag header */}
-        <button
-          onClick={onToggle}
-          draggable
-          onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; onPanelDragStart(panelId); }}
-          onDragOver={(e) => { e.preventDefault(); onPanelDragOver(panelId); }}
-          onDrop={(e) => { e.preventDefault(); onPanelDrop(); }}
-          className={`w-full flex justify-center text-[#999] hover:text-[#aaa] transition-colors border-b border-[#222] cursor-grab active:cursor-grabbing ${isOpen ? "items-center py-3 shrink-0" : "items-start pt-3 flex-1"}`}
-          title={isOpen ? "Collapse concepts" : "Expand concepts"}
-        >
-          {isOpen ? (
-            <span className="text-xs font-mono tracking-wider">
-              CONCEPTS {concepts.length > 0 && <span className="text-[#888]">{concepts.length}</span>} ›
-            </span>
-          ) : (
-            <span className="text-xs font-mono" style={{ writingMode: "vertical-rl" }}>
-              CONCEPTS
-            </span>
-          )}
-        </button>
-
-        {isOpen && (
-          <>
-            {/* Segmented control — only shown when there are concepts */}
-            {concepts.length > 0 && (
-              <div className="p-2 border-b border-[#222] shrink-0">
-                <div className="flex rounded-md bg-[#111] p-0.5 gap-0.5">
-                  {LEVELS.map(({ value, label }) => {
-                    const count =
-                      value === "all"
-                        ? concepts.length
-                        : concepts.filter((c) => c.difficulty === value).length;
-                    const active = filter === value;
-                    return (
-                      <button
-                        key={value}
-                        onClick={() => setFilter(value)}
-                        className={`flex-1 text-[12px] font-mono tracking-wide py-1 rounded transition-colors ${
-                          active ? "bg-[#222] text-[#eee]" : "text-[#888] hover:text-[#888]"
-                        }`}
-                      >
-                        {label}
-                        {count > 0 && (
-                          <span className={`ml-1 ${active ? "text-[#888]" : "text-[#999]"}`}>
-                            {count}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="p-3 space-y-3 overflow-y-auto flex-1">
-              {concepts.length === 0 ? (
-                <p className="text-xs text-[#888] text-center py-8">
-                  Concepts will appear here as you analyze code
-                </p>
-              ) : filtered.length === 0 ? (
-                <p className="text-xs text-[#888] text-center py-8">
-                  No {filter} concepts yet
-                </p>
-              ) : (
-                filtered.map((concept) => (
-                  <ConceptCardItem
-                    key={concept.id}
-                    concept={concept}
-                    selectedNodeId={selectedNodeId}
-                    onNodeSelect={onNodeSelect}
-                    onScrollRequest={onScrollRequest}
-                    onCardExpand={onCardExpand}
-                    panelOpen={isOpen}
-                  />
-                ))
-              )}
-            </div>
-          </>
-        )}
-      </div>
+      {innerContent}
     </div>
   );
 }

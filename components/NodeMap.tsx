@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import * as d3 from "d3";
 import { CodeNode, CodeEdge, NODE_CONFIG, NodeType } from "@/lib/types";
 
@@ -9,571 +9,417 @@ interface NodeMapProps {
   edges: CodeEdge[];
   selectedNodeId: string | null;
   onNodeSelect: (nodeId: string | null) => void;
-  width?: number;
-  height?: number;
-  colorblindMode?: boolean;
-  lightMode?: boolean;
+  width: number;
+  height: number;
+  /** Space on the right covered by the details card or trays, kept clear when fitting. */
+  reservedRight?: number;
 }
 
 interface LayoutNode extends CodeNode {
   x: number;
   y: number;
+  w: number;
+  h: number;
+  lines: string[];
 }
 
-const NODE_SIZE = 32;
-// Node bottom (shape + type pill + name pill) sits at y+80.
-// Edge label at layer midpoint needs gap > 180 to avoid overlap.
-const MIN_LAYER_GAP = 280;
-// Max name label ~220px wide centered, so nodes need > 220px horizontal clearance.
-const MIN_NODE_GAP = 240;
-
-// Returns how far the shape extends above/below its center point.
-// hexagon/diamond have a vertex at top and bottom; rect/rounded-rect have a flat edge.
-function shapeVerticalExtent(type: NodeType): { top: number; bottom: number } {
-  const shape = NODE_CONFIG[type].shape;
-  const extent = (shape === "rectangle" || shape === "rounded-rect") ? NODE_SIZE * 0.7 : NODE_SIZE;
-  return { top: extent, bottom: extent };
+interface Band { left: number; right: number; top: number; bottom: number; labelX: number }
+interface Layer { ids: string[]; top: number; bottom: number }
+interface Layout {
+  nodes: LayoutNode[];
+  layers: Layer[];
+  layerOf: Map<string, number>;
+  bands: Band[];
+  left: number;
+  right: number;
+  bottom: number;
 }
 
-function computeLayout(nodes: CodeNode[], edges: CodeEdge[], width: number, height: number): LayoutNode[] {
+const DEPTH = 10;       // thickness of a block's underside
+const LAYER_GAP = 60;
+const NODE_GAP = 60;
+const LOOP_SPACE = 90;      // room beside a block for its "Repeats" label
+const MAX_EDGE_LABEL = 230;
+const FONT = '"DM Sans", system-ui, sans-serif';
+const SUMMARY_SPACE = 232; // top-left area covered by the summary
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+function textWidth(text: string, font: string): number {
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return text.length * 9;
+  measureCtx.font = font;
+  return measureCtx.measureText(text).width;
+}
+
+/** Breaks a label into at most two lines so long names stay readable. */
+function wrapLabel(label: string): string[] {
+  const clip = (s: string) => (s.length > 24 ? s.slice(0, 23).trimEnd() + "…" : s);
+  if (label.length <= 18) return [label];
+  const words = label.split(/\s+/);
+  let best = 0;
+  let bestDiff = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const diff = Math.abs(words.slice(0, i).join(" ").length - words.slice(i).join(" ").length);
+    if (diff < bestDiff) { bestDiff = diff; best = i; }
+  }
+  if (!best) return [clip(label)];
+  return [clip(words.slice(0, best).join(" ")), clip(words.slice(best).join(" "))];
+}
+
+function measureNode(node: CodeNode): { w: number; h: number; lines: string[] } {
+  const lines = wrapLabel(node.label);
+  const text = Math.max(...lines.map((l) => textWidth(l, `700 16px ${FONT}`))) + 22;
+  const extra = (lines.length - 1) * 20;
+  if (node.type === "decision") return { lines, w: Math.max(250, Math.ceil(text + 130)), h: 108 + extra * 2 };
+  return { lines, w: Math.max(200, Math.ceil(text + 56)), h: 60 + extra };
+}
+
+function computeLayout(nodes: CodeNode[], edges: CodeEdge[]): Layout {
+  const ids = new Set(nodes.map((n) => n.id));
   const adj = new Map<string, string[]>();
   const inDeg = new Map<string, number>();
   nodes.forEach((n) => { adj.set(n.id, []); inDeg.set(n.id, 0); });
   edges.forEach((e) => {
-    adj.get(e.source)?.push(e.target);
-    inDeg.set(e.target, (inDeg.get(e.target) || 0) + 1);
+    if (!ids.has(e.source) || !ids.has(e.target)) return;
+    adj.get(e.source)!.push(e.target);
+    inDeg.set(e.target, inDeg.get(e.target)! + 1);
   });
 
-  const layers: string[][] = [];
-  let queue = nodes.filter((n) => (inDeg.get(n.id) || 0) === 0).map((n) => n.id);
+  const order: string[][] = [];
   const visited = new Set<string>();
+  let queue = nodes.filter((n) => !inDeg.get(n.id)).map((n) => n.id);
   while (queue.length > 0) {
-    layers.push([...queue]);
+    order.push(queue);
     queue.forEach((id) => visited.add(id));
     const next: string[] = [];
-    queue.forEach((id) => {
-      (adj.get(id) || []).forEach((target) => {
-        if (!visited.has(target)) {
-          inDeg.set(target, (inDeg.get(target) || 0) - 1);
-          if (inDeg.get(target) === 0) next.push(target);
-        }
-      });
-    });
+    queue.forEach((id) => adj.get(id)!.forEach((target) => {
+      if (visited.has(target)) return;
+      inDeg.set(target, inDeg.get(target)! - 1);
+      if (inDeg.get(target) === 0) next.push(target);
+    }));
     queue = next;
   }
-  nodes.forEach((n) => { if (!visited.has(n.id)) { layers.push([n.id]); visited.add(n.id); } });
+  nodes.forEach((n) => { if (!visited.has(n.id)) order.push([n.id]); });
 
-  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  const paddingY = 120;
-  const rawLayerGap = layers.length > 1 ? (height - paddingY * 2) / (layers.length - 1) : 0;
-  const layerGap = Math.max(rawLayerGap, MIN_LAYER_GAP);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const placed: LayoutNode[] = [];
+  const layers: Layer[] = [];
+  const layerOf = new Map<string, number>();
+  const bands: Band[] = [];
+  let y = 0;
 
-  const layoutNodes: LayoutNode[] = [];
-  layers.forEach((layer, li) => {
-    const rawNodeGap = layer.length > 1 ? (width - 160) / (layer.length - 1) : 0;
-    const nodeGap = Math.max(rawNodeGap, MIN_NODE_GAP);
-    const layerWidth = (layer.length - 1) * nodeGap;
-    const startX = (width - layerWidth) / 2;
-    layer.forEach((id, ni) => {
-      const node = nodeMap.get(id);
-      if (!node) return;
-      layoutNodes.push({
-        ...node,
-        x: layer.length === 1 ? width / 2 : startX + ni * nodeGap,
-        y: layers.length === 1 ? height / 2 : paddingY + li * layerGap,
+  order.forEach((layerIds, li) => {
+    // Keep blocks that run in parallel next to each other
+    const firstSeen = new Map<string, number>();
+    layerIds.forEach((id, i) => {
+      const key = byId.get(id)!.parallelGroupId ?? id;
+      if (!firstSeen.has(key)) firstSeen.set(key, i);
+    });
+    const sorted = layerIds
+      .map((id) => ({ ...byId.get(id)!, ...measureNode(byId.get(id)!) }))
+      .sort((a, b) => firstSeen.get(a.parallelGroupId ?? a.id)! - firstSeen.get(b.parallelGroupId ?? b.id)!);
+
+    const groups = d3.group(sorted.filter((n) => n.parallelGroupId), (n) => n.parallelGroupId!);
+    const banded = Array.from(groups.values()).filter((g) => g.length > 1);
+    const padTop = banded.length ? 40 : 0;
+    const padBottom = banded.length ? 18 : 0;
+    const rowHeight = Math.max(...sorted.map((n) => n.h)) + DEPTH;
+    const centerY = y + padTop + (rowHeight - DEPTH) / 2;
+
+    const gapAfter = (n: CodeNode) => NODE_GAP + (n.loop ? LOOP_SPACE : 0);
+    const rowWidth = d3.sum(sorted, (n, i) => n.w + (i < sorted.length - 1 ? gapAfter(n) : 0));
+    let x = -rowWidth / 2;
+    const row = sorted.map((n): LayoutNode => {
+      const item = { ...n, x: x + n.w / 2, y: centerY };
+      x += n.w + gapAfter(n);
+      return item;
+    });
+    banded.forEach((group) => {
+      const members = row.filter((n) => group.some((g) => g.id === n.id));
+      const first = members[0];
+      const last = members[members.length - 1];
+      bands.push({
+        left: first.x - first.w / 2 - 24, right: last.x + last.w / 2 + 24 + (last.loop ? LOOP_SPACE : 0),
+        top: y, bottom: y + padTop + rowHeight + padBottom,
+        labelX: (first.x + first.w / 2 + members[1].x - members[1].w / 2) / 2,
       });
     });
+
+    const bottom = y + padTop + rowHeight + padBottom;
+    layers.push({ ids: layerIds, top: y, bottom });
+    layerIds.forEach((id) => layerOf.set(id, li));
+    placed.push(...row);
+    y = bottom + LAYER_GAP;
   });
-  return layoutNodes;
+
+  const hasSkips = edges.some((e) => (layerOf.get(e.target) ?? 0) - (layerOf.get(e.source) ?? 0) > 1);
+  return {
+    nodes: placed, layers, layerOf, bands,
+    left: Math.min(...placed.map((n) => n.x - n.w / 2), ...bands.map((b) => b.left)),
+    right: Math.max(...placed.map((n) => n.x + n.w / 2 + (n.loop ? LOOP_SPACE : 0)), ...bands.map((b) => b.right)) + (hasSkips ? 48 : 0),
+    bottom: y - LAYER_GAP,
+  };
 }
 
-// Append a background rect sized to fit the text via getBBox.
-// Rect is appended first (behind text in SVG paint order).
-function appendPill(
-  g: d3.Selection<SVGGElement, unknown, null, undefined>,
-  text: string,
-  yTop: number,
-  height: number,
-  rx: number,
-  fontSize: number,
-  fontFamily: string,
-  letterSpacing: string,
-  fontWeight: string,
-  textColor: string,
-  padX = 10,
-  pillBg = "#141414",
-  pillStroke = "#2a2a2a",
-): void {
-  // Pill bg/stroke are passed as optional params to support light mode
-  const pillRect = g.append("rect")
-    .attr("y", yTop)
-    .attr("height", height)
-    .attr("rx", rx)
-    .attr("fill", pillBg)
-    .attr("stroke", pillStroke)
-    .attr("stroke-width", 0.5)
-    .attr("pointer-events", "none");
-
-  const pillText = g.append("text")
-    .attr("text-anchor", "middle")
-    .attr("y", yTop + height * 0.72)
-    .attr("font-size", fontSize)
-    .attr("font-family", fontFamily)
-    .attr("font-weight", fontWeight)
-    .attr("letter-spacing", letterSpacing)
-    .attr("fill", textColor)
-    .attr("pointer-events", "none")
-    .text(text);
-
-  // Measure actual rendered width and resize rect to fit exactly
-  const bbox = (pillText.node() as SVGTextElement | null)?.getBBox();
-  const w = (bbox?.width ?? fontSize * text.length * 0.6) + padX * 2;
-  pillRect.attr("x", -w / 2).attr("width", w);
-}
-
-function drawNodeShape(
-  g: d3.Selection<SVGGElement, unknown, null, undefined>,
-  type: NodeType,
-  size: number,
-  isSelected: boolean,
-  pillBg = "#141414",
-  pillStroke = "#2a2a2a",
-) {
-  const config = NODE_CONFIG[type];
-  const colorVar = `var(--accent-${type})`;
-  // Selected: thick stroke + opaque fill. Unselected: thin stroke + transparent fill.
-  const strokeW = isSelected ? 4 : 2;
-  const fillStyle = isSelected
-    ? colorVar
-    : `color-mix(in srgb, ${colorVar} 13%, transparent)`;
-
-  g.selectAll("*").remove();
-
-  switch (config.shape) {
-    case "hexagon": {
-      const r = size;
-      const points = Array.from({ length: 6 }, (_, i) => {
-        const angle = (Math.PI / 3) * i - Math.PI / 6;
-        return `${r * Math.cos(angle)},${r * Math.sin(angle)}`;
-      }).join(" ");
-      g.append("polygon").attr("class", "node-shape").attr("points", points)
-        .attr("stroke-width", strokeW).style("fill", fillStyle).style("stroke", colorVar);
-      break;
-    }
-    case "rectangle":
-      g.append("rect").attr("class", "node-shape")
-        .attr("x", -size).attr("y", -size * 0.7).attr("width", size * 2).attr("height", size * 1.4).attr("rx", 4)
-        .attr("stroke-width", strokeW).style("fill", fillStyle).style("stroke", colorVar);
-      break;
-    case "diamond": {
-      const s = size;
-      g.append("polygon").attr("class", "node-shape").attr("points", `0,${-s} ${s},0 0,${s} ${-s},0`)
-        .attr("stroke-width", strokeW).style("fill", fillStyle).style("stroke", colorVar);
-      break;
-    }
-    case "rounded-rect":
-      g.append("rect").attr("class", "node-shape")
-        .attr("x", -size).attr("y", -size * 0.7).attr("width", size * 2).attr("height", size * 1.4).attr("rx", size * 0.35)
-        .attr("stroke-width", strokeW).style("fill", fillStyle).style("stroke", colorVar);
-      break;
+function shapePath(type: NodeType, w: number, h: number): string {
+  const a = w / 2;
+  const b = h / 2;
+  switch (NODE_CONFIG[type].shape) {
+    case "hexagon": return `M${-a} 0L${-a + 22} ${-b}H${a - 22}L${a} 0L${a - 22} ${b}H${-a + 22}Z`;
+    case "diamond": return `M${-a} 0L0 ${-b}L${a} 0L0 ${b}Z`;
+    case "rectangle": return `M${-a} ${-b}H${a}V${b}H${-a}Z`;
+    case "rounded-rect": return `M${-a + b} ${-b}H${a - b}A${b} ${b} 0 0 1 ${a - b} ${b}H${-a + b}A${b} ${b} 0 0 1 ${-a + b} ${-b}Z`;
   }
-
-  // Icon — white on solid fill when selected for contrast
-  g.append("text")
-    .attr("text-anchor", "middle").attr("dominant-baseline", "central")
-    .attr("y", -1).attr("font-size", 14)
-    .attr("pointer-events", "none")
-    .style("fill", isSelected ? "#fff" : colorVar)
-    .text(config.icon);
-
-  // Type badge — sized to actual rendered text
-  appendPill(g, config.label, size + 8, 16, 3, 9, "monospace", "0.1em", "500", colorVar, 7, pillBg, pillStroke);
 }
+
+function undersidePath(type: NodeType, w: number, h: number): string {
+  const a = w / 2;
+  const b = h / 2;
+  const t = DEPTH;
+  switch (NODE_CONFIG[type].shape) {
+    case "hexagon": return `M${-a} 0V${t}L${-a + 22} ${b + t}H${a - 22}L${a} ${t}V0Z`;
+    case "diamond": return `M${-a} 0V${t}L0 ${b + t}L${a} ${t}V0Z`;
+    case "rectangle": return `M${-a} 0V${b + t}H${a}V0Z`;
+    case "rounded-rect": return `M${-a} 0V${t}A${b} ${b} 0 0 0 ${-a + b} ${b + t}H${a - b}A${b} ${b} 0 0 0 ${a} ${t}V0Z`;
+  }
+}
+
+type Group = d3.Selection<SVGGElement, unknown, null, undefined>;
+
+function drawIcon(g: Group, type: NodeType) {
+  if (type === "process") { g.append("path").attr("d", "M3 3H17V17H3Z").attr("fill", "currentColor"); return; }
+  if (type === "output") {
+    g.append("circle").attr("cx", 10).attr("cy", 10).attr("r", 8).attr("fill", "none").attr("stroke", "currentColor").attr("stroke-width", 1.8);
+    g.append("circle").attr("cx", 10).attr("cy", 10).attr("r", 4.4).attr("fill", "currentColor");
+    return;
+  }
+  g.append("path").attr("d", "M10 1.5L18.5 10L10 18.5L1.5 10Z").attr("fill", "none").attr("stroke", "currentColor").attr("stroke-width", 1.8);
+  if (type === "scope") g.append("path").attr("d", "M10 6L14 10L10 14L6 10Z").attr("fill", "currentColor");
+  else g.append("circle").attr("cx", 10).attr("cy", 10).attr("r", 2.2).attr("fill", "currentColor");
+}
+
+const clipTo = (text: string, max: number, font: string) => {
+  if (textWidth(text, font) <= max) return text;
+  let cut = text;
+  while (cut.length > 1 && textWidth(cut + "…", font) > max) cut = cut.slice(0, -1);
+  return cut.trimEnd() + "…";
+};
 
 export default function NodeMap({
-  nodes,
-  edges,
-  selectedNodeId,
-  onNodeSelect,
-  width = 600,
-  height = 500,
-  lightMode = false,
+  nodes, edges, selectedNodeId, onNodeSelect, width, height, reservedRight = 0,
 }: NodeMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
-  const [layoutNodes, setLayoutNodes] = useState<LayoutNode[]>([]);
+  const zoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+  const userMovedRef = useRef(false);
+  const refocusRef = useRef<string | null>(null);
 
-  const nodeKeyRef = useRef<string>("");
-  const savedTransformRef = useRef<d3.ZoomTransform | null>(null);
+  // Enrichment replaces the analysis object but keeps these arrays, so the layout is stable.
+  const layout = useMemo(() => (nodes.length ? computeLayout(nodes, edges) : null), [nodes, edges]);
 
+  const fitTransform = useCallback(() => {
+    if (!layout) return d3.zoomIdentity;
+    const mapWidth = layout.right - layout.left;
+    const free = Math.max(width - reservedRight, Math.min(width, 440));
+    const scale = Math.max(0.7, Math.min(1, (free - 32) / mapWidth, (height - 90) / layout.bottom));
+    let left = Math.max(16, (free - mapWidth * scale) / 2);
+    // Nudge the map right so its first row clears the summary, or start below it if there's no room
+    const first = layout.nodes.filter((n) => layout.layerOf.get(n.id) === 0);
+    const firstOffset = (Math.min(...first.map((n) => n.x - n.w / 2)) - layout.left) * scale;
+    const room = Math.max(0, free - 8 - (left + mapWidth * scale));
+    if (width > 700) left += Math.min(room, Math.max(0, SUMMARY_SPACE - (left + firstOffset)));
+    const belowSummary = width > 700 && left + firstOffset < SUMMARY_SPACE - 12;
+    const y = belowSummary ? 156 : Math.max(40, Math.min(64, (height - layout.bottom * scale) / 2));
+    return d3.zoomIdentity.translate(left - layout.left * scale, y).scale(scale);
+  }, [layout, width, height, reservedRight]);
+
+  // Pan and zoom
   useEffect(() => {
-    if (nodes.length === 0) return;
-    setLayoutNodes(computeLayout(nodes, edges, width, height));
-  }, [nodes, edges, width, height]);
-
-  useEffect(() => {
-    if (!svgRef.current || layoutNodes.length === 0) return;
-
-    const nodeKey = layoutNodes.map((n) => n.id).join(",");
-    const isNewData = nodeKey !== nodeKeyRef.current;
-    nodeKeyRef.current = nodeKey;
-
-    if (!isNewData && svgRef.current) {
-      savedTransformRef.current = d3.zoomTransform(svgRef.current);
-    }
-
+    if (!svgRef.current) return;
     const svg = d3.select(svgRef.current);
-    svg.selectAll("*").remove();
-
-    // Light/dark palette for D3 inline colors
-    const d3Colors = lightMode
-      ? { pageBg: "#f0ebe3", pillBg: "#e6e0d7", pillStroke: "#ddd7cc", edgeDefault: "#c4bdb2", edgeActive: "#5a5045", labelText: "#60564b", labelActive: "#3a3228", arrow: "#c4bdb2", arrowHi: "#5a5045" }
-      : { pageBg: "#0d0d0d", pillBg: "#141414", pillStroke: "#2a2a2a", edgeDefault: "#333", edgeActive: "#888", labelText: "#555", labelActive: "#999", arrow: "#444", arrowHi: "#999" };
-
-    const defs = svg.append("defs");
-    // Default arrowhead
-    defs.append("marker")
-      .attr("id", "arrowhead").attr("viewBox", "0 0 10 7")
-      .attr("refX", 9).attr("refY", 3.5)
-      .attr("markerWidth", 6).attr("markerHeight", 4)
-      .attr("orient", "auto")
-      .append("polygon").attr("points", "0 0, 10 3.5, 0 7").attr("fill", d3Colors.arrow);
-    // Highlighted arrowhead (for edges connected to selected node)
-    defs.append("marker")
-      .attr("id", "arrowhead-hi").attr("viewBox", "0 0 10 7")
-      .attr("refX", 9).attr("refY", 3.5)
-      .attr("markerWidth", 6).attr("markerHeight", 4)
-      .attr("orient", "auto")
-      .append("polygon").attr("points", "0 0, 10 3.5, 0 7").attr("fill", d3Colors.arrowHi);
-
-    const g = svg.append("g");
-
-    let dragOccurred = false;
     const zoom = d3.zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.1, 3])
-      .on("start", () => { dragOccurred = false; })
       .on("zoom", (event) => {
-        if (event.sourceEvent) dragOccurred = true;
-        g.attr("transform", event.transform.toString());
+        if (event.sourceEvent) userMovedRef.current = true;
+        svg.select(".world").attr("transform", event.transform.toString());
       });
     svg.call(zoom);
+    zoomRef.current = zoom;
+    return () => { svg.on(".zoom", null); };
+  }, []);
 
-    if (!isNewData && savedTransformRef.current) {
-      svg.call(zoom.transform, savedTransformRef.current);
-    } else {
-      const allX = layoutNodes.map((n) => n.x);
-      const allY = layoutNodes.map((n) => n.y);
-      const minX = Math.min(...allX) - 120;
-      const maxX = Math.max(...allX) + 120;
-      const minY = Math.min(...allY) - 44;
-      const maxY = Math.max(...allY) + 90;
-      const cW = maxX - minX;
-      const cH = maxY - minY;
-      const scale = Math.min(width / cW, height / cH, 1);
-      const tx = (width - cW * scale) / 2 - minX * scale;
-      const ty = (height - cH * scale) / 2 - minY * scale;
-      const fit = d3.zoomIdentity.translate(tx, ty).scale(scale);
-      svg.call(zoom.transform, fit);
-      savedTransformRef.current = fit;
-    }
+  useEffect(() => { userMovedRef.current = false; }, [layout]);
 
-    const nodeMap = new Map(layoutNodes.map((n) => [n.id, n]));
-    const nodeLayerMap = new Map<string, number>();
+  useEffect(() => {
+    if (!svgRef.current || !zoomRef.current || userMovedRef.current) return;
+    d3.select(svgRef.current).call(zoomRef.current.transform, fitTransform());
+  }, [fitTransform]);
 
-    // Compute layer index per node (BFS) so we can detect long-range edges
-    {
-      const adjL = new Map<string, string[]>();
-      const inDegL = new Map<string, number>();
-      layoutNodes.forEach(n => { adjL.set(n.id, []); inDegL.set(n.id, 0); });
-      edges.forEach(e => {
-        adjL.get(e.source)?.push(e.target);
-        inDegL.set(e.target, (inDegL.get(e.target) || 0) + 1);
-      });
-      let bfsQ = layoutNodes.filter(n => !inDegL.get(n.id)).map(n => n.id);
-      const bfsVis = new Set<string>();
-      let li = 0;
-      while (bfsQ.length) {
-        bfsQ.forEach(id => { nodeLayerMap.set(id, li); bfsVis.add(id); });
-        const next: string[] = [];
-        bfsQ.forEach(id => (adjL.get(id) || []).forEach(t => {
-          if (!bfsVis.has(t)) {
-            inDegL.set(t, (inDegL.get(t) || 0) - 1);
-            if (!inDegL.get(t)) next.push(t);
-          }
-        }));
-        bfsQ = next; li++;
-      }
-      layoutNodes.forEach(n => { if (!nodeLayerMap.has(n.id)) nodeLayerMap.set(n.id, li++); });
-    }
+  const zoomBy = (factor: number) => {
+    if (!svgRef.current || !zoomRef.current) return;
+    userMovedRef.current = true;
+    d3.select(svgRef.current).call(zoomRef.current.scaleBy, factor);
+  };
+  const fit = () => {
+    if (!svgRef.current || !zoomRef.current) return;
+    userMovedRef.current = false;
+    d3.select(svgRef.current).call(zoomRef.current.transform, fitTransform());
+  };
 
-    // Build edge routes — compute control points before drawing
-    interface EdgeRoute {
-      edge: CodeEdge;
-      source: LayoutNode;
-      target: LayoutNode;
-      sourceBottom: number;
-      targetTop: number;
-      labelX: number; labelY: number;
-      isConnected: boolean;
-      isDimmed: boolean;
-      lateralOffset: number;
-    }
+  useEffect(() => {
+    if (!svgRef.current || !layout) return;
+    const world = d3.select(svgRef.current).select<SVGGElement>(".world");
+    world.selectAll("*").remove();
+    const nodeMap = new Map(layout.nodes.map((n) => [n.id, n]));
 
-    const routes: EdgeRoute[] = [];
-    edges.forEach((edge) => {
-      const source = nodeMap.get(edge.source);
-      const target = nodeMap.get(edge.target);
-      if (!source || !target) return;
-      const isConnected = selectedNodeId
-        ? edge.source === selectedNodeId || edge.target === selectedNodeId
-        : false;
-      const isDimmed = selectedNodeId ? !isConnected : false;
-      const sourceBottom = source.y + shapeVerticalExtent(source.type).bottom;
-      // Stop the path 10px before the target shape so the arrowhead sits in
-      // the gap between nodes rather than rendering inside the target.
-      const targetTop = target.y - shapeVerticalExtent(target.type).top - 10;
-      const srcLayer = nodeLayerMap.get(edge.source) ?? 0;
-      const tgtLayer = nodeLayerMap.get(edge.target) ?? 0;
-      const lateralOffset = tgtLayer - srcLayer > 1 ? 100 : 0;
-      const midY = (sourceBottom + targetTop) / 2;
-      routes.push({
-        edge, source, target, sourceBottom, targetTop,
-        // At t=0.5 on a laterally-offset bezier, midpoint shifts by 0.75 * offset
-        labelX: (source.x + target.x) / 2 + lateralOffset * 0.75,
-        labelY: midY,
-        isConnected, isDimmed, lateralOffset,
-      });
+    // Parallel bands sit behind everything
+    layout.bands.forEach((b) => {
+      world.append("rect")
+        .attr("x", b.left).attr("y", b.top).attr("width", b.right - b.left).attr("height", b.bottom - b.top).attr("rx", 6)
+        .attr("stroke-width", 1.5).attr("stroke-dasharray", "6 4")
+        .style("fill", "color-mix(in srgb, var(--accent-process) 7%, transparent)").style("stroke", "var(--text-process)");
     });
 
-    // Step 1 — Push edge labels away from intermediate nodes.
-    // A label at the midpoint of a long-range edge often lands exactly on an
-    // intermediate node. The node's background blocker hides thin paths but
-    // label pills can be 300–400px wide and bleed outside the blocker area.
-    for (const route of routes) {
-      if (!route.edge.label) continue;
-      let moved = true;
-      let guard = 0;
-      while (moved && guard++ < 6) {
-        moved = false;
-        for (const node of layoutNodes) {
-          if (node.id === route.edge.source || node.id === route.edge.target) continue;
-          const nodeTop    = node.y - NODE_SIZE - 10;   // above shape
-          const nodeBottom = node.y + NODE_SIZE + 60;   // below name pill
-          if (route.labelY > nodeTop && route.labelY < nodeBottom) {
-            route.labelY = nodeBottom + 16;             // push below node
-            moved = true;
-          }
-        }
-      }
-    }
-
-    // Step 2 — Separate labels that are too close vertically (parallel edges).
-    for (let i = 0; i < routes.length; i++) {
-      for (let j = i + 1; j < routes.length; j++) {
-        if (!routes[i].edge.label || !routes[j].edge.label) continue;
-        const dx = Math.abs(routes[i].labelX - routes[j].labelX);
-        const dy = Math.abs(routes[i].labelY - routes[j].labelY);
-        if (dx < 80 && dy < 24) {
-          routes[i].labelY -= 14;
-          routes[j].labelY += 14;
-        }
-      }
-    }
-
-    // Render unconnected edges first so selected/connected edges appear on top
-    const sortedRoutes = [...routes].sort((a, b) => +a.isConnected - +b.isConnected);
-
-    // Two-pass rendering: all paths first, then all labels on top.
-    // This prevents one edge's path from painting over another edge's label.
-    const edgePathsG = g.append("g");
-    const edgeLabelsG = g.append("g");
-
-    sortedRoutes.forEach(({ source, target, sourceBottom, targetTop, isConnected, isDimmed, lateralOffset }) => {
-      const midY = (sourceBottom + targetTop) / 2;
-      edgePathsG.append("path")
-        .attr("d", `M ${source.x} ${sourceBottom} C ${source.x + lateralOffset} ${midY} ${target.x + lateralOffset} ${midY} ${target.x} ${targetTop}`)
-        .attr("fill", "none")
-        .attr("stroke", isConnected ? d3Colors.edgeActive : d3Colors.edgeDefault)
-        .attr("stroke-width", isDimmed ? 1 : isConnected ? 2 : 1.5)
-        .attr("stroke-dasharray", isConnected ? "none" : "5,3")
-        .attr("marker-end", isConnected ? "url(#arrowhead-hi)" : "url(#arrowhead)")
-        .attr("opacity", isDimmed ? 0.08 : isConnected ? 1 : 0.6);
-    });
-
-    sortedRoutes.forEach(({ edge, labelX, labelY, isConnected, isDimmed }) => {
-      if (!edge.label) return;
-      const labelG = edgeLabelsG.append("g").attr("transform", `translate(${labelX},${labelY})`).attr("pointer-events", "none")
-        .attr("opacity", isDimmed ? 0.08 : 1);
-
-      const edgeRect = labelG.append("rect")
-        .attr("y", -9).attr("height", 16).attr("rx", 3)
-        .attr("fill", d3Colors.pillBg)
-        .attr("stroke", d3Colors.pillStroke)
-        .attr("stroke-width", 0.5);
-
-      const edgeText = labelG.append("text")
-        .attr("text-anchor", "middle").attr("y", 4)
-        .attr("font-size", 9)
-        .attr("fill", isConnected ? d3Colors.labelActive : d3Colors.labelText)
-        .attr("font-family", "monospace")
-        .text(edge.label);
-
-      const ebbox = (edgeText.node() as SVGTextElement | null)?.getBBox();
-      const ew = (ebbox?.width ?? 60) + 16;
-      edgeRect.attr("x", -ew / 2).attr("width", ew);
-    });
-
-    // Parallel bands — drawn above edges but below nodes
-    const parallelGroups = new Map<string, typeof layoutNodes>();
-    for (const node of layoutNodes) {
-      if (!node.parallelGroupId) continue;
-      const grp = parallelGroups.get(node.parallelGroupId) ?? [];
-      grp.push(node);
-      parallelGroups.set(node.parallelGroupId, grp);
-    }
-    const parallelBandsG = g.append("g").attr("class", "parallel-bands");
-    parallelGroups.forEach((groupNodes) => {
-      if (groupNodes.length < 2) return;
-      const ys = groupNodes.map((n) => n.y);
-      if (!ys.every((y) => Math.abs(y - ys[0]) < 1)) return; // skip cross-layer groups
-      const xs = groupNodes.map((n) => n.x);
-      const bandPad = 20;
-      const bandLeft = Math.min(...xs) - 60;
-      const bandWidth = Math.max(...xs) - Math.min(...xs) + 120;
-      const bandTop = ys[0] - NODE_SIZE - bandPad;
-      const bandHeight = (NODE_SIZE + bandPad) * 2;
-      const bandFill = lightMode ? "rgba(74,144,217,0.06)" : "rgba(74,144,217,0.08)";
-      const bandStroke = lightMode ? "rgba(74,144,217,0.25)" : "rgba(74,144,217,0.30)";
-      parallelBandsG.append("rect")
-        .attr("x", bandLeft).attr("y", bandTop)
-        .attr("width", bandWidth).attr("height", bandHeight)
-        .attr("rx", 10).attr("fill", bandFill)
-        .attr("stroke", bandStroke).attr("stroke-width", 1)
-        .attr("stroke-dasharray", "4,3").attr("pointer-events", "none");
-      parallelBandsG.append("text")
-        .attr("x", bandLeft + 10).attr("y", bandTop + 11)
-        .attr("font-size", 8).attr("font-family", "monospace")
-        .attr("font-weight", "500").attr("letter-spacing", "0.08em")
-        .attr("fill", lightMode ? "rgba(74,144,217,0.55)" : "rgba(74,144,217,0.50)")
-        .attr("pointer-events", "none").text("∥ PARALLEL");
-    });
-
-    // Nodes — selected node rendered last so it appears above all paths
-    const sortedNodes = [...layoutNodes].sort((a, b) =>
-      a.id === selectedNodeId ? 1 : b.id === selectedNodeId ? -1 : 0
+    // ── Arrows ────────────────────────────────────────────────────
+    const valid = edges.filter((e) => nodeMap.has(e.source) && nodeMap.has(e.target) && e.source !== e.target);
+    const outDeg = d3.rollup(valid, (v) => v.length, (e) => e.source);
+    const inDeg = d3.rollup(valid, (v) => v.length, (e) => e.target);
+    let lanes = 0;
+    const labelFont = `400 14px ${FONT}`;
+    // How far right a block reaches, counting its loop label and the arrow labels above it
+    const reach = (n: LayoutNode) => Math.max(
+      n.x + n.w / 2 + (n.loop ? LOOP_SPACE : 0),
+      n.x + 12 + Math.min(MAX_EDGE_LABEL, textWidth(valid.filter((e) => e.target === n.id && e.label).map((e) => e.label).join(", "), labelFont)),
     );
-    sortedNodes.forEach((node) => {
-      const isSelected = node.id === selectedNodeId;
-      const colorVar = `var(--accent-${node.type})`;
-
-      const nodeG = g.append("g")
-        .attr("transform", `translate(${node.x}, ${node.y})`)
-        .attr("cursor", "pointer")
-        .on("click", (event) => {
-          event.stopPropagation();
-          onNodeSelect(isSelected ? null : node.id);
+    const routes = valid.map((edge) => {
+      const s = nodeMap.get(edge.source)!;
+      const t = nodeMap.get(edge.target)!;
+      const sl = layout.layerOf.get(s.id)!;
+      const tl = layout.layerOf.get(t.id)!;
+      const y1 = s.y + s.h / 2 + DEPTH + 2;
+      const y2 = t.y - t.h / 2 - 4;
+      let d: string;
+      if (tl === sl + 1) {
+        const mid = (layout.layers[sl].bottom + layout.layers[tl].top) / 2;
+        d = Math.abs(s.x - t.x) < 1 ? `M${s.x} ${y1}V${y2 - 8}` : `M${s.x} ${y1}V${mid}H${t.x}V${y2 - 8}`;
+      } else {
+        // Skips layers: go around the side instead of passing behind other blocks
+        const between = layout.nodes.filter((n) => {
+          const l = layout.layerOf.get(n.id)!;
+          return l >= Math.min(sl, tl) && l <= Math.max(sl, tl);
         });
-
-      // Background shape (slightly larger than node, page bg color) blocks edges
-      // passing through. Colocated in nodeG so it moves with zoom/pan correctly.
-      const pad = 14;
-      const bg = d3Colors.pageBg;
-      const shape = NODE_CONFIG[node.type].shape;
-      switch (shape) {
-        case "hexagon": {
-          const r = NODE_SIZE + pad;
-          const pts = Array.from({ length: 6 }, (_, i) => {
-            const a = (Math.PI / 3) * i - Math.PI / 6;
-            return `${r * Math.cos(a)},${r * Math.sin(a)}`;
-          }).join(" ");
-          nodeG.append("polygon").attr("points", pts).attr("fill", bg).attr("stroke", "none").attr("pointer-events", "none");
-          break;
-        }
-        case "rectangle":
-          nodeG.append("rect")
-            .attr("x", -(NODE_SIZE + pad)).attr("y", -(NODE_SIZE * 0.7 + pad))
-            .attr("width", (NODE_SIZE + pad) * 2).attr("height", (NODE_SIZE * 0.7 + pad) * 2).attr("rx", 4)
-            .attr("fill", bg).attr("stroke", "none").attr("pointer-events", "none");
-          break;
-        case "diamond": {
-          const s = NODE_SIZE + pad;
-          nodeG.append("polygon")
-            .attr("points", `0,${-s} ${s},0 0,${s} ${-s},0`)
-            .attr("fill", bg).attr("stroke", "none").attr("pointer-events", "none");
-          break;
-        }
-        case "rounded-rect": {
-          const s = NODE_SIZE + pad;
-          nodeG.append("rect")
-            .attr("x", -s).attr("y", -(NODE_SIZE * 0.7 + pad))
-            .attr("width", s * 2).attr("height", (NODE_SIZE * 0.7 + pad) * 2).attr("rx", s * 0.35)
-            .attr("fill", bg).attr("stroke", "none").attr("pointer-events", "none");
-          break;
-        }
+        const lane = Math.max(...between.map(reach), ...layout.bands.map((b) => b.right)) + 24 + lanes++ * 14;
+        d = `M${s.x} ${y1}V${layout.layers[sl].bottom + 14}H${lane}V${layout.layers[tl].top - 30}H${t.x}V${y2 - 8}`;
       }
-      // Background rect covering the label area (type badge + name pill) below the shape
-      nodeG.append("rect")
-        .attr("x", -112).attr("y", NODE_SIZE + 4)
-        .attr("width", 224).attr("height", 48)
-        .attr("fill", bg).attr("stroke", "none").attr("pointer-events", "none");
-
-      drawNodeShape(nodeG, node.type, NODE_SIZE, isSelected, d3Colors.pillBg, d3Colors.pillStroke);
-
-      // Loop badge — ↻ glyph in top-right corner for iterative process nodes
-      if (node.loop) {
-        nodeG.append("circle")
-          .attr("cx", NODE_SIZE - 2).attr("cy", -(NODE_SIZE * 0.7) + 2)
-          .attr("r", 8)
-          .attr("fill", d3Colors.pillBg).attr("stroke", d3Colors.pillStroke)
-          .attr("stroke-width", 0.5).attr("pointer-events", "none");
-        nodeG.append("text")
-          .attr("text-anchor", "middle").attr("dominant-baseline", "central")
-          .attr("x", NODE_SIZE - 2).attr("y", -(NODE_SIZE * 0.7) + 2)
-          .attr("font-size", 9).attr("fill", `var(--accent-process)`)
-          .attr("pointer-events", "none").text("↻");
-      }
-
-      // Name label — pill sized to actual text via getBBox
-      const labelText = node.label.length > 26 ? node.label.slice(0, 24) + "…" : node.label;
-      const nameLabelColor = lightMode
-        ? (isSelected ? "#111" : "#333")
-        : (isSelected ? "#fff" : "#ccc");
-      appendPill(
-        nodeG, labelText,
-        NODE_SIZE + 26, 20, 4,
-        12, "sans-serif", "0", "600",
-        nameLabelColor,
-        10,
-        d3Colors.pillBg,
-        d3Colors.pillStroke,
-      );
-
-      // Hover — only target the node shape, not label rects
-      nodeG
-        .on("mouseenter", function () {
-          if (isSelected) return; // already fully highlighted
-          d3.select(this).select(".node-shape")
-            .attr("stroke-width", 3)
-            .style("fill", `color-mix(in srgb, ${colorVar} 28%, transparent)`);
-        })
-        .on("mouseleave", function () {
-          if (isSelected) return;
-          d3.select(this).select(".node-shape")
-            .attr("stroke-width", 2)
-            .style("fill", `color-mix(in srgb, ${colorVar} 13%, transparent)`);
-        });
+      const connected = !!selectedNodeId && (edge.source === selectedNodeId || edge.target === selectedNodeId);
+      return { edge, s, t, sl, tl, y2, d, connected };
     });
 
-    svg.on("click", () => { if (!dragOccurred) onNodeSelect(null); });
+    const arrowsG = world.append("g").attr("pointer-events", "none");
+    routes.slice().sort((a, b) => +a.connected - +b.connected).forEach(({ t, y2, d, connected }) => {
+      const color = connected ? "var(--wire-on)" : "var(--wire)";
+      arrowsG.append("path").attr("d", d).attr("fill", "none").attr("stroke-width", 2)
+        .attr("stroke-dasharray", connected ? null : "6 4").style("stroke", color);
+      arrowsG.append("path").attr("d", `M${t.x - 6} ${y2 - 10}L${t.x} ${y2}L${t.x + 6} ${y2 - 10}Z`).style("fill", color);
+    });
 
-  }, [layoutNodes, edges, selectedNodeId, onNodeSelect, width, height, lightMode]);
+    // Labels sit beside the arrow: at the target, or at the source when the target has several arrows
+    const labels = new Map<string, { x: number; y: number; texts: string[] }>();
+    routes.forEach(({ edge, s, t, sl, tl }) => {
+      if (!edge.label) return;
+      const atSource = inDeg.get(t.id)! > 1 && outDeg.get(s.id) === 1;
+      const key = atSource ? `s:${s.id}` : `t:${t.id}`;
+      const place = atSource
+        ? { x: s.x + 12, y: layout.layers[sl].bottom + 14 }
+        : { x: t.x + 12, y: layout.layers[tl].top - 15 };
+      const entry = labels.get(key) ?? { ...place, texts: [] };
+      if (!entry.texts.includes(edge.label)) entry.texts.push(edge.label);
+      labels.set(key, entry);
+    });
+    const labelsG = world.append("g").attr("pointer-events", "none");
+    labels.forEach(({ x, y, texts }) => {
+      const full = texts.join(", ");
+      const text = labelsG.append("text").attr("x", x).attr("y", y).attr("dominant-baseline", "central")
+        .attr("font-size", 14).attr("font-family", FONT).style("fill", "var(--soft)")
+        .style("stroke", "var(--canvas)").attr("stroke-width", 5).attr("stroke-linejoin", "round").attr("paint-order", "stroke")
+        .text(clipTo(full, MAX_EDGE_LABEL, labelFont));
+      text.append("title").text(full);
+    });
 
+    layout.bands.forEach((b) => {
+      world.append("text").attr("x", b.labelX).attr("y", b.top + 22).attr("text-anchor", "middle")
+        .attr("font-size", 14).attr("font-family", FONT).attr("pointer-events", "none")
+        .style("fill", "var(--text-process)").text("Runs at the same time");
+    });
+
+    // ── Blocks ────────────────────────────────────────────────────
+    layout.nodes.forEach((node) => {
+      const selected = node.id === selectedNodeId;
+      const color = `var(--accent-${node.type})`;
+      const toggle = () => onNodeSelect(selected ? null : node.id);
+      const g = world.append("g")
+        .attr("class", "map-node").attr("data-node", node.id)
+        .attr("transform", `translate(${node.x}, ${node.y})`)
+        .attr("role", "button").attr("tabindex", 0).attr("aria-pressed", String(selected))
+        .attr("aria-label", `${node.label}, ${NODE_CONFIG[node.type].label.toLowerCase()}${node.loop ? ", repeats" : ""}`)
+        .on("click", (event) => { event.stopPropagation(); toggle(); })
+        .on("keydown", (event: KeyboardEvent) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          refocusRef.current = node.id;
+          toggle();
+        });
+
+      g.append("path").attr("d", undersidePath(node.type, node.w, node.h))
+        .style("fill", `color-mix(in srgb, ${color} var(--depth), black)`);
+      g.append("path").attr("class", "node-face").attr("d", shapePath(node.type, node.w, node.h))
+        .attr("stroke-width", 3).attr("stroke-linejoin", "round")
+        .style("fill", color).style("stroke", selected ? "var(--wire-on)" : "transparent");
+
+      const textG = g.append("g").attr("pointer-events", "none").style("color", "var(--on-accent)");
+      const top = -((node.lines.length * 20 + 18) / 2) + 10;
+      node.lines.forEach((line, i) => {
+        const lineY = top + i * 20;
+        const lineW = textWidth(line, `700 16px ${FONT}`);
+        const iconSpace = i === 0 ? 22 : 0;
+        if (i === 0) {
+          drawIcon(textG.append("g").attr("transform", `translate(${-(lineW + iconSpace) / 2}, ${lineY - 7.5}) scale(0.75)`), node.type);
+        }
+        textG.append("text").attr("x", iconSpace / 2).attr("y", lineY).attr("text-anchor", "middle").attr("dominant-baseline", "central")
+          .attr("font-size", 16).attr("font-weight", 700).attr("font-family", FONT).attr("fill", "currentColor").text(line);
+      });
+      const typeName = NODE_CONFIG[node.type].label;
+      textG.append("text").attr("y", top + node.lines.length * 20 - 1).attr("text-anchor", "middle").attr("dominant-baseline", "central")
+        .attr("font-size", 14).attr("font-family", FONT).attr("fill", "currentColor")
+        .text(typeName[0] + typeName.slice(1).toLowerCase());
+      g.append("title").text(node.label);
+
+      if (node.loop) {
+        const loopG = g.append("g").attr("pointer-events", "none").attr("transform", `translate(${node.w / 2 + 18}, 0)`).style("color", "var(--text-process)");
+        loopG.append("path").attr("d", "M6.5 -4A8 8 0 1 0 8 0").attr("fill", "none").attr("stroke", "currentColor").attr("stroke-width", 2);
+        loopG.append("path").attr("d", "M9.5 -10V-2.5H2Z").attr("fill", "currentColor");
+        loopG.append("text").attr("x", 16).attr("dominant-baseline", "central").attr("font-size", 14).attr("font-family", FONT).attr("fill", "currentColor").text("Repeats");
+      }
+      if (refocusRef.current === node.id) {
+        refocusRef.current = null;
+        g.node()?.focus();
+      }
+    });
+  }, [layout, edges, selectedNodeId, onNodeSelect]);
+
+  const zoomButton = "min-w-[44px] h-11 px-2 text-[16px] text-soft hover:text-ink hover:bg-raised transition-colors";
   return (
-    <svg
-      ref={svgRef}
-      width="100%" height="100%"
-      viewBox={`0 0 ${width} ${height}`}
-      overflow="visible"
-      className="block bg-transparent"
-    />
+    <>
+      <svg
+        ref={svgRef} width="100%" height="100%" className="block cursor-grab active:cursor-grabbing"
+        role="group" aria-label="Map of your code" onClick={() => onNodeSelect(null)}
+      >
+        <g className="world" />
+      </svg>
+      <div className="absolute bottom-4 right-4 flex bg-panel border border-edge rounded-md overflow-hidden">
+        <button type="button" aria-label="Zoom out" className={zoomButton} onClick={() => zoomBy(1 / 1.2)}>−</button>
+        <button type="button" aria-label="Fit map" className={zoomButton} onClick={fit}>Fit</button>
+        <button type="button" aria-label="Zoom in" className={zoomButton} onClick={() => zoomBy(1.2)}>+</button>
+      </div>
+    </>
   );
 }

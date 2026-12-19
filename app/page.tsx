@@ -8,7 +8,9 @@ import CodePanel from "@/components/CodePanel";
 import NodeInspector from "@/components/NodeInspector";
 import ConceptsSidebar from "@/components/ConceptsSidebar";
 import CritiquePanel from "@/components/CritiquePanel";
-import CatLoader from "@/components/CatLoader";
+import StartScreen from "@/components/StartScreen";
+import { Chevron } from "@/components/NodeGlyph";
+import FloatingTray from "@/components/FloatingTray";
 
 // Dynamic import for D3 components (SSR off)
 const NodeMap = dynamic(() => import("@/components/NodeMap"), { ssr: false });
@@ -25,6 +27,11 @@ export default function Home() {
   const [conceptsWidth, setConceptsWidth] = useState(288);
   const [critiqueOpen, setCritiqueOpen] = useState(false);
   const [critiqueWidth, setCritiqueWidth] = useState(288);
+  const [trayMode, setTrayMode] = useState(false);
+  const [conceptsTrayPos, setConceptsTrayPos] = useState({ top: 80, right: 16 });
+  const [critiqueTrayPos, setCritiqueTrayPos] = useState({ top: 80, right: 332 });
+  const [conceptsTrayMin, setConceptsTrayMin] = useState(false);
+  const [critiqueTrayMin, setCritiqueTrayMin] = useState(false);
   const [codePanelScrollTrigger, setCodePanelScrollTrigger] = useState(0);
   const [codePanelScrollNodeId, setCodePanelScrollNodeId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -38,8 +45,8 @@ export default function Home() {
   const commitsRef = useRef<HTMLDivElement>(null);
   const [explanationCollapsed, setExplanationCollapsed] = useState(false);
   const summaryRef = useRef<HTMLDivElement>(null);
-  const [panelWidth, setPanelWidth] = useState(500);
-  const [mapDimensions, setMapDimensions] = useState({ width: 600, height: 500 });
+  const [panelWidth, setPanelWidth] = useState(340);
+  const [mapDimensions, setMapDimensions] = useState<{ width: number; height: number } | null>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const isPanelDragging = useRef(false);
   const isConceptsDragging = useRef(false);
@@ -49,7 +56,8 @@ export default function Home() {
   const submittedCodeRef = useRef<string | null>(null);
   useEffect(() => { submittedCodeRef.current = submittedCode; }, [submittedCode]);
 
-  // Resize observer for the map container
+  // Measure the map container, which only exists once there are results
+  const hasResults = currentAnalysis !== null;
   useEffect(() => {
     if (!mapContainerRef.current) return;
     const observer = new ResizeObserver((entries) => {
@@ -62,7 +70,7 @@ export default function Home() {
     });
     observer.observe(mapContainerRef.current);
     return () => observer.disconnect();
-  }, []);
+  }, [hasResults]);
 
   useEffect(() => {
     if (!infoOpen) return;
@@ -117,7 +125,8 @@ export default function Home() {
   const selectedNode: CodeNode | null =
     currentAnalysis?.nodes.find((n) => n.id === selectedNodeId) || null;
 
-  const handleCatComplete = useCallback(() => {}, []);
+  const abortRef = useRef<AbortController | null>(null);
+  const handleStop = useCallback(() => abortRef.current?.abort(), []);
 
   const handleSubmit = useCallback(async (message: string) => {
     const userMsg: ChatMessage = {
@@ -126,6 +135,8 @@ export default function Home() {
       content: message,
       timestamp: Date.now(),
     };
+    const controller = new AbortController();
+    abortRef.current = controller;
     setMessages((prev) => [...prev, userMsg]);
     setIsLoading(true);
     setErrorMessage(null);
@@ -137,6 +148,7 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message }),
+        signal: controller.signal,
       });
 
       if (!res.ok || !res.body) throw new Error("Request failed");
@@ -214,6 +226,7 @@ export default function Home() {
         }
       }
     } catch (err) {
+      if (controller.signal.aborted) return; // stopped by the user
       console.error("Fetch error:", err);
       setErrorMessage("Something went wrong. Please check your API key and try again.");
     } finally {
@@ -312,99 +325,62 @@ export default function Home() {
       })()
     : "";
 
+  const parallelWith = selectedNode?.parallelGroupId
+    ? currentAnalysis!.nodes
+        .filter((n) => n.id !== selectedNode.id && n.parallelGroupId === selectedNode.parallelGroupId)
+        .map((n) => n.label)
+    : [];
+  // Space the details card or trays cover on the right of the map
+  const stageWidth = mapDimensions?.width ?? 0;
+  const reservedRight = stageWidth < 700 ? 0 : trayMode ? 640 : 336;
+  const headerButton = "flex items-center gap-2.5 min-h-[44px] px-2.5 text-[14px] text-mute hover:text-ink transition-colors";
+
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
+    <div className="h-screen flex flex-col overflow-hidden max-[860px]:h-auto max-[860px]:min-h-screen max-[860px]:overflow-visible">
       {/* Top bar */}
-      <header className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-[#222] bg-[#0a0a0a]">
-        <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold tracking-tight">Greybox</h1>
-          <span className="text-[12px] font-mono text-[#999] tracking-wider border border-[#444] rounded px-1.5 py-0.5">
-            PROTOTYPE
-          </span>
+      <header className="shrink-0 flex items-center flex-wrap justify-between gap-x-6 gap-y-1 pl-6 pr-3 py-1.5 border-b border-line bg-panel">
+        <div className="flex items-baseline gap-3">
+          <h1 className="m-0 text-[18px] font-bold text-ink">Greybox</h1>
+          <span className="text-[14px] text-mute">Prototype</span>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Dark / Light mode toggle */}
-          <button
-            onClick={() => setLightMode((v) => !v)}
-            className={`h-7 px-2.5 rounded-full border flex items-center gap-1.5 text-[12px] font-mono tracking-wide transition-colors ${
-              lightMode
-                ? "border-[#666] text-[#555] bg-[#ddd]"
-                : "border-[#444] text-[#888] hover:text-[#ccc] hover:border-[#666]"
-            }`}
-            title={lightMode ? "Switch to dark mode" : "Switch to light mode"}
-          >
-            {lightMode ? (
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <circle cx="6" cy="6" r="3" stroke="currentColor" strokeWidth="1.2"/>
-                <line x1="6" y1="0.5" x2="6" y2="2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                <line x1="6" y1="10" x2="6" y2="11.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                <line x1="0.5" y1="6" x2="2" y2="6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                <line x1="10" y1="6" x2="11.5" y2="6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                <line x1="1.9" y1="1.9" x2="2.9" y2="2.9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                <line x1="9.1" y1="9.1" x2="10.1" y2="10.1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                <line x1="9.1" y1="1.9" x2="10.1" y2="0.9" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                <line x1="1.9" y1="10.1" x2="2.9" y2="9.1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-              </svg>
-            ) : (
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M10 6.5A4.5 4.5 0 015.5 2a4.5 4.5 0 100 9A4.5 4.5 0 0010 6.5z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round"/>
-              </svg>
-            )}
-            {lightMode ? "light mode" : "dark mode"}
+        <div className="flex flex-wrap items-center gap-1">
+          <button type="button" role="switch" aria-checked={trayMode} onClick={() => {
+              if (!trayMode) handleNodeSelect(null); // the trays open where the details card sits
+              setTrayMode(!trayMode);
+            }} className={headerButton}>
+            Tray mode
+            <span className="switch" />
           </button>
-
-          {/* Colorblind mode toggle */}
-          <button
-            onClick={() => setColorblindMode((v) => !v)}
-            className={`h-7 px-2.5 rounded-full border flex items-center gap-1.5 text-[12px] font-mono tracking-wide transition-colors ${
-              colorblindMode
-                ? "border-[#56B4E9] text-[#56B4E9] bg-[#56B4E9]/10"
-                : "border-[#444] text-[#888] hover:text-[#ccc] hover:border-[#666]"
-            }`}
-            title={colorblindMode ? "Disable colorblind mode" : "Enable colorblind mode"}
-          >
-            <svg width="12" height="10" viewBox="0 0 12 10" fill="none" aria-hidden="true">
-              <ellipse cx="6" cy="5" rx="5.5" ry="4" stroke="currentColor" strokeWidth="1.2"/>
-              <circle cx="6" cy="5" r="2" stroke="currentColor" strokeWidth="1.2"/>
-              <line x1="1" y1="9" x2="11" y2="1" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" className={colorblindMode ? "hidden" : ""}/>
-            </svg>
-            colorblind mode
+          <button type="button" onClick={() => setLightMode((v) => !v)} className={headerButton} title={lightMode ? "Switch to dark mode" : "Switch to light mode"}>
+            {lightMode ? "Light mode" : "Dark mode"}
+          </button>
+          <button type="button" aria-pressed={colorblindMode} onClick={() => setColorblindMode((v) => !v)} className={`${headerButton} ${colorblindMode ? "!text-ink underline underline-offset-4" : ""}`}>
+            Colorblind mode
           </button>
 
           {/* Commits button + popover */}
           <div ref={commitsRef} className="relative">
-            <button
-              onClick={() => setCommitsOpen((v) => !v)}
-              className={`h-7 px-2.5 rounded-full border flex items-center gap-1.5 text-[12px] font-mono tracking-wide transition-colors ${
-                commitsOpen ? "border-[#555] text-[#ccc] bg-[#1a1a1a]" : "border-[#444] text-[#888] hover:text-[#ccc] hover:border-[#666]"
-              }`}
-              title="Recent commits"
-            >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <circle cx="6" cy="6" r="2" stroke="currentColor" strokeWidth="1.2"/>
-                <line x1="6" y1="1" x2="6" y2="3.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-                <line x1="6" y1="8.5" x2="6" y2="11" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-              </svg>
-              changelog
+            <button type="button" aria-expanded={commitsOpen} onClick={() => setCommitsOpen((v) => !v)} className={headerButton}>
+              Changelog
             </button>
 
             {commitsOpen && (
-              <div className="absolute right-0 top-10 w-80 bg-[#111] border border-[#2a2a2a] rounded-xl shadow-2xl z-50 overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#1e1e1e]">
-                  <p className="text-sm font-semibold text-white">Recent changes</p>
-                  <p className="text-xs text-[#888] mt-0.5">Last 5 commits</p>
+              <div className="absolute right-0 top-11 w-80 max-[860px]:fixed max-[860px]:inset-x-4 max-[860px]:top-4 max-[860px]:w-auto max-[860px]:max-h-[calc(100vh-2rem)] max-[860px]:overflow-y-auto bg-panel border border-line rounded-md shadow-2xl z-50 overflow-hidden">
+                <div className="px-4 py-3 border-b border-line">
+                  <p className="text-sm font-semibold text-ink">Recent changes</p>
+                  <p className="text-[14px] text-mute mt-0.5">Last 5 commits</p>
                 </div>
-                <div className="divide-y divide-[#1e1e1e]">
+                <div className="divide-y divide-line">
                   {commits.length === 0 ? (
-                    <p className="px-4 py-3 text-xs text-[#888]">Loading…</p>
+                    <p className="px-4 py-3 text-[14px] text-mute">Loading…</p>
                   ) : (
                     commits.map((c) => (
                       <div key={c.hash} className="px-4 py-2.5 flex items-center gap-3">
-                        <span className="shrink-0 font-mono text-[12px] text-[#888] mt-0.5">{c.hash}</span>
+                        <span className="shrink-0 font-mono text-[14px] text-mute mt-0.5">{c.hash}</span>
                         <div className="flex-1 min-w-0">
-                          <p className="text-xs text-[#ddd] leading-snug">{c.message}</p>
-                          <p className="text-[12px] text-[#888] mt-0.5">{c.date}</p>
+                          <p className="text-[14px] text-ink leading-snug">{c.message}</p>
+                          <p className="text-[14px] text-mute mt-0.5">{c.date}</p>
                         </div>
                       </div>
                     ))
@@ -412,9 +388,9 @@ export default function Home() {
                 </div>
 
                 {/* Roadmap */}
-                <div className="border-t border-[#1e1e1e]">
-                  <div className="px-4 py-3 border-b border-[#1e1e1e]">
-                    <p className="text-sm font-semibold text-white">Roadmap</p>
+                <div className="border-t border-line">
+                  <div className="px-4 py-3 border-b border-line">
+                    <p className="text-sm font-semibold text-ink">Roadmap</p>
                   </div>
                   <div className="px-4 py-2.5 space-y-2">
                     {[
@@ -422,9 +398,9 @@ export default function Home() {
                       { label: "Writing", done: false, active: true },
                     ].map(({ label, done, active }) => (
                       <div key={label} className="flex items-center gap-2.5">
-                        <span className={`shrink-0 w-1.5 h-1.5 rounded-full ${done ? "bg-[#4CAF7D]" : active ? "bg-[#E5A832]" : "bg-[#333]"}`} />
-                        <span className={`text-xs leading-none ${done ? "text-[#888] line-through" : active ? "text-[#ddd]" : "text-[#999]"}`}>{label}</span>
-                        {active && <span className="text-[11px] font-mono leading-none text-[#E5A832] tracking-wider">IN PROGRESS</span>}
+                        <span className={`shrink-0 w-1.5 h-1.5 rounded-full ${done ? "bg-accent-output" : active ? "bg-accent-decision" : "bg-raised"}`} />
+                        <span className={`text-[14px] leading-none ${done ? "text-mute line-through" : active ? "text-ink" : "text-mute"}`}>{label}</span>
+                        {active && <span className="text-[14px] leading-none text-[var(--text-decision)]">In progress</span>}
                       </div>
                     ))}
                   </div>
@@ -435,21 +411,15 @@ export default function Home() {
 
           {/* Info button + popover */}
           <div ref={infoRef} className="relative">
-          <button
-            onClick={() => setInfoOpen((v) => !v)}
-            className={`w-7 h-7 rounded-full border flex items-center justify-center text-xs transition-colors ${
-              infoOpen ? "border-[#555] text-[#ccc] bg-[#1a1a1a]" : "border-[#444] text-[#888] hover:text-[#ccc] hover:border-[#555]"
-            }`}
-            title="How to use Greybox"
-          >
+          <button type="button" aria-label="How to use Greybox" aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)} className={`${headerButton} min-w-[44px] justify-center`}>
             ?
           </button>
 
           {infoOpen && (
-            <div className="absolute right-0 top-10 w-80 bg-[#111] border border-[#2a2a2a] rounded-xl shadow-2xl z-50 overflow-hidden">
-              <div className="px-4 py-3 border-b border-[#1e1e1e]">
-                <p className="text-sm font-semibold text-white">How to use Greybox</p>
-                <p className="text-xs text-[#888] mt-0.5">A visual code reasoning prototype</p>
+            <div className="absolute right-0 top-11 w-80 max-[860px]:fixed max-[860px]:inset-x-4 max-[860px]:top-4 max-[860px]:w-auto max-[860px]:max-h-[calc(100vh-2rem)] max-[860px]:overflow-y-auto bg-panel border border-line rounded-md shadow-2xl z-50 overflow-hidden">
+              <div className="px-4 py-3 border-b border-line">
+                <p className="text-sm font-semibold text-ink">How to use Greybox</p>
+                <p className="text-[14px] text-mute mt-0.5">A visual code reasoning prototype</p>
               </div>
 
               <div className="p-4 space-y-4">
@@ -476,12 +446,12 @@ export default function Home() {
                   },
                 ].map(({ step, title, body }) => (
                   <div key={step} className="flex gap-3">
-                    <span className="shrink-0 w-5 h-5 rounded-full bg-[#1e1e1e] border border-[#333] flex items-center justify-center text-[12px] font-mono text-[#888]">
+                    <span className="shrink-0 w-5 h-5 rounded-full bg-raised border border-edge flex items-center justify-center text-[14px] font-mono text-mute">
                       {step}
                     </span>
                     <div>
-                      <p className="text-xs font-semibold text-[#ddd] mb-0.5">{title}</p>
-                      <p className="text-xs text-[#999] leading-relaxed">{body}</p>
+                      <p className="text-[14px] font-semibold text-ink mb-0.5">{title}</p>
+                      <p className="text-[14px] text-mute leading-relaxed">{body}</p>
                     </div>
                   </div>
                 ))}
@@ -494,23 +464,18 @@ export default function Home() {
       </header>
 
       {/* Main content */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden max-[860px]:flex-col max-[860px]:overflow-visible">
 
         {/* Left panel — always visible, resizable */}
-        <div className="shrink-0 flex" style={{ width: panelWidth }}>
-          <div className="flex-1 flex flex-col bg-[#0f0f0f] overflow-hidden">
+        <div className="shrink-0 flex max-[860px]:!w-full max-[860px]:min-h-[420px]" style={{ width: panelWidth }}>
+          <div className="flex-1 flex flex-col bg-panel overflow-hidden">
             {currentAnalysis ? (
               <>
                 {/* Header */}
-                <div className="flex items-center border-b border-[#222] shrink-0">
-                  <span className="px-4 py-2 text-[12px] font-mono tracking-wider text-[#aaa]">
-                    YOUR CODE
-                  </span>
-                  <button
-                    onClick={handleNew}
-                    className="ml-auto px-4 py-2 text-[12px] font-mono text-[#888] hover:text-[#ccc] transition-colors flex items-center gap-1"
-                  >
-                    ↩ New
+                <div className="flex items-center justify-between pl-6 pr-3 pt-2 shrink-0">
+                  <h2 className="m-0 text-[15px] font-semibold text-ink">Your code</h2>
+                  <button type="button" onClick={handleNew} className="min-h-[44px] px-3 text-[14px] text-ink underline underline-offset-2 hover:no-underline">
+                    New
                   </button>
                 </div>
 
@@ -526,7 +491,7 @@ export default function Home() {
                 />
               </>
             ) : (
-              <ChatInput onSubmit={handleSubmit} isLoading={isLoading} variant="side" />
+              <ChatInput onSubmit={handleSubmit} onStop={handleStop} isLoading={isLoading} variant="side" />
             )}
           </div>
           {/* Resize handle */}
@@ -537,118 +502,140 @@ export default function Home() {
         </div>
 
         {/* Main workspace */}
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden max-[860px]:flex-none max-[860px]:overflow-visible">
           {currentAnalysis ? (
             <div
               ref={mapContainerRef}
-              className="relative flex-1 overflow-hidden bg-[#0d0d0d]"
+              className="relative flex-1 overflow-hidden bg-canvas max-[860px]:flex max-[860px]:flex-col max-[860px]:gap-3 max-[860px]:p-4"
             >
-              <NodeMap
-                nodes={currentAnalysis.nodes}
-                edges={currentAnalysis.edges}
-                selectedNodeId={selectedNodeId}
-                onNodeSelect={handleNodeSelect}
-                width={mapDimensions.width}
-                height={mapDimensions.height}
-                colorblindMode={colorblindMode}
-                lightMode={lightMode}
-              />
+              {mapDimensions && (
+                <>
+                  <div className="absolute inset-0 max-[860px]:relative max-[860px]:order-1 max-[860px]:h-[560px]">
+                    <NodeMap
+                      nodes={currentAnalysis.nodes}
+                      edges={currentAnalysis.edges}
+                      selectedNodeId={selectedNodeId}
+                      onNodeSelect={handleNodeSelect}
+                      width={mapDimensions.width}
+                      height={stageWidth < 700 ? Math.min(mapDimensions.height, 560) : mapDimensions.height}
+                      reservedRight={reservedRight}
+                    />
+                  </div>
+                  <MiniMap
+                    nodes={currentAnalysis.nodes}
+                    edges={currentAnalysis.edges}
+                    selectedNodeId={selectedNodeId}
+                    onNodeSelect={handleNodeSelect}
+                    defaultCollapsed={mapDimensions.width - reservedRight < 600}
+                  />
+                </>
+              )}
 
-              {/* Node Inspector overlay */}
               <NodeInspector
                 node={selectedNode}
+                parallelWith={parallelWith}
+                docked={stageWidth < 700}
                 onClose={() => { setSelectedNodeId(null); setHighlightedVariable(null); }}
                 onVariableClick={setHighlightedVariable}
                 activeVariable={highlightedVariable}
               />
 
-              {/* MiniMap */}
-              <MiniMap
-                nodes={currentAnalysis.nodes}
-                edges={currentAnalysis.edges}
-                selectedNodeId={selectedNodeId}
-                onNodeSelect={handleNodeSelect}
-                colorblindMode={colorblindMode}
-              />
+              {/* Floating trays — only in tray mode */}
+              {trayMode && (
+                <>
+                  <FloatingTray
+                    title="Concepts"
+                    isMinimized={conceptsTrayMin}
+                    onToggleMinimize={() => setConceptsTrayMin((v) => !v)}
+                    pos={conceptsTrayPos}
+                    onPosChange={setConceptsTrayPos}
+                    width={300}
+                  >
+                    <ConceptsSidebar
+                      panelId="concepts"
+                      concepts={allConcepts}
+                      isOpen={true}
+                      onToggle={() => {}}
+                      width={300}
+                      onDragStart={() => {}}
+                      selectedNodeId={selectedNodeId}
+                      onNodeSelect={handleNodeSelect}
+                      onScrollRequest={() => setCodePanelScrollTrigger((v) => v + 1)}
+                      onCardExpand={() => {}}
+                      onPanelDragStart={() => {}}
+                      onPanelDragOver={() => {}}
+                      onPanelDrop={() => {}}
+                      isTray
+                    />
+                  </FloatingTray>
+
+                  <FloatingTray
+                    title="Critique"
+                    isMinimized={critiqueTrayMin}
+                    onToggleMinimize={() => setCritiqueTrayMin((v) => !v)}
+                    pos={critiqueTrayPos}
+                    onPosChange={setCritiqueTrayPos}
+                    width={300}
+                  >
+                    <CritiquePanel
+                      panelId="critique"
+                      critiques={currentAnalysis.critiques ?? []}
+                      language={currentAnalysis.language ?? "javascript"}
+                      isOpen={true}
+                      onToggle={() => {}}
+                      width={300}
+                      onDragStart={() => {}}
+                      onPanelDragStart={() => {}}
+                      onPanelDragOver={() => {}}
+                      onPanelDrop={() => {}}
+                      onSelectNode={(nodeId) => { handleNodeSelect(nodeId); setCodePanelScrollTrigger((t) => t + 1); }}
+                      onExpand={() => {}}
+                      isTray
+                    />
+                  </FloatingTray>
+                </>
+              )}
 
               {/* Collapsible explanation banner */}
-              <div ref={summaryRef} className="absolute top-4 left-4 max-w-xs">
-                <div className="bg-[#111]/90 backdrop-blur-sm border border-[#222] rounded-lg overflow-hidden">
-                  <button
-                    onClick={() => setExplanationCollapsed((v) => !v)}
-                    className="w-full flex items-center justify-between px-3 py-2 text-[12px] font-mono text-[#888] hover:text-[#bbb] transition-colors tracking-wider"
-                  >
-                    <span>SUMMARY</span>
-                    <span>{explanationCollapsed ? "▸" : "▾"}</span>
-                  </button>
-                  {!explanationCollapsed && (
-                    <div className="px-3 pb-3">
-                      <p className="text-xs text-[#aaa] leading-relaxed">
-                        {shortExplanation}
-                      </p>
-                    </div>
-                  )}
-                </div>
+              <div ref={summaryRef} className="absolute top-4 left-4 w-[200px] max-h-[calc(100%-2rem)] overflow-y-auto bg-panel border border-edge rounded-md shadow-2xl max-[860px]:static max-[860px]:w-full max-[860px]:order-0">
+                <button
+                  type="button"
+                  aria-expanded={!explanationCollapsed}
+                  onClick={() => setExplanationCollapsed((v) => !v)}
+                  className="w-full min-h-[44px] px-3.5 flex items-center justify-between text-[14px] font-semibold text-ink hover:bg-raised transition-colors"
+                >
+                  Summary
+                  <Chevron open={!explanationCollapsed} />
+                </button>
+                {!explanationCollapsed && (
+                  <p className="m-0 px-3.5 pb-3.5 text-[14px] leading-[21px] text-soft">{shortExplanation}</p>
+                )}
               </div>
             </div>
           ) : errorMessage ? (
             /* Error state */
             <div className="flex-1 flex items-center justify-center">
               <div className="text-center max-w-sm space-y-5 animate-fade-in">
-                <p className="text-[80px] font-bold leading-none tracking-tighter text-[#222]">500</p>
+                <p className="text-[80px] font-bold leading-none tracking-tighter text-mute">500</p>
                 <div>
-                  <p className="text-sm font-semibold text-[#ddd] mb-1">Analysis failed</p>
-                  <p className="text-xs text-[#888] leading-relaxed">{errorMessage}</p>
+                  <p className="text-sm font-semibold text-ink mb-1">Analysis failed</p>
+                  <p className="text-[14px] text-mute leading-[21px]">{errorMessage}</p>
                 </div>
                 <button
                   onClick={handleNew}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#333] text-xs font-mono text-[#999] hover:text-[#ccc] hover:border-[#555] transition-colors"
+                  className="inline-flex items-center gap-2 px-4 min-h-[44px] rounded border border-edge text-[14px] text-soft hover:text-ink hover:border-edge transition-colors"
                 >
-                  ↩ paste new code
+                  Paste new code
                 </button>
               </div>
             </div>
           ) : (
-            /* Empty state */
-            <div className="flex-1 flex items-center justify-center">
-              <div className="text-center max-w-md space-y-6 animate-fade-in">
-                <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-[#4A90D9]/20 to-[#4CAF7D]/20 border border-[#222] flex items-center justify-center">
-                  <span className="text-2xl">◈</span>
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold mb-2">Visual Code Reasoning</h2>
-                  <p className="text-sm text-[#888] leading-relaxed">
-                    Paste code or describe a problem. Greybox breaks it into navigable visual nodes showing scope, processing, output, and decision points.<span> For best results, keep code snippets under 200 lines or ask a question.</span>
-                  </p>
-                </div>
-                <div className="flex justify-center gap-6 text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <span style={{ color: "var(--accent-scope)" }}>◈</span>
-                    <span className="text-[#999]">Scope</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span style={{ color: "var(--accent-process)" }}>■</span>
-                    <span className="text-[#999]">Process</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span style={{ color: "var(--accent-output)" }}>◉</span>
-                    <span className="text-[#999]">Output</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span style={{ color: "var(--accent-decision)" }}>⟐</span>
-                    <span className="text-[#999]">Decision</span>
-                  </div>
-                </div>
-
-                {/* Cat loading animation */}
-                <CatLoader isLoading={isLoading} onComplete={handleCatComplete} />
-              </div>
-            </div>
+            <StartScreen isLoading={isLoading} />
           )}
         </div>
 
-        {/* Orderable sidebars */}
-        {panelOrder.map((panelId) => {
+        {/* Orderable sidebars — hidden in tray mode */}
+        {!trayMode && panelOrder.map((panelId) => {
           if (panelId === 'concepts') return (
             <ConceptsSidebar
               key="concepts"

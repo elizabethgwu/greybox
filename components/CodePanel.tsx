@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { AnalysisResult, NODE_CONFIG, CodeNode } from "@/lib/types";
+import { AnalysisResult, NODE_CONFIG, CodeNode, NodeType } from "@/lib/types";
+import { NodeIcon } from "@/components/NodeGlyph";
 
 declare global {
   interface Window {
@@ -31,6 +32,17 @@ function getLanguageAlias(lang: string): string {
     css: "css", html: "html", bash: "bash", sh: "bash", json: "json", sql: "sql",
   };
   return map[lang?.toLowerCase()] || lang?.toLowerCase() || "javascript";
+}
+
+const typeName = (type: NodeType) => type[0].toUpperCase() + type.slice(1);
+
+/** A plain-language note shown above the first line of a block. */
+function Note({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="pl-12 pr-4 pb-1 font-sans text-[14px] leading-5 text-soft">
+      <strong className="font-semibold text-ink">{title}:</strong> {children}
+    </div>
+  );
 }
 
 function HighlightedLine({ code, language }: { code: string; language: string }) {
@@ -88,17 +100,10 @@ export default function CodePanel({ submittedCode, analysis, selectedNodeId, onN
     });
   }
 
-  const decisionAnnotations = analysis
-    ? analysis.nodes.filter((n) => n.type === "decision" && n.decision).map((n) => ({ node: n, line: n.codeRange.startLine }))
-    : [];
-
-  const loopAnnotations = analysis
-    ? analysis.nodes.filter((n) => n.type === "process" && n.loop).map((n) => ({ node: n, line: n.codeRange.startLine }))
-    : [];
-
-  const parallelAnnotations = analysis
-    ? analysis.nodes.filter((n) => !!n.parallelGroupId).map((n) => ({ node: n, line: n.codeRange.startLine }))
-    : [];
+  const parallelText = (node: CodeNode) => {
+    const peers = analysis?.nodes.filter((n) => n.id !== node.id && n.parallelGroupId === node.parallelGroupId) ?? [];
+    return peers.length ? `runs at the same time as ${peers.map((n) => n.label).join(" and ")}.` : "runs at the same time as other work.";
+  };
 
   const getLineHighlight = (lineNum: number) => {
     const nodes = lineNodeMap.get(lineNum);
@@ -113,23 +118,17 @@ export default function CodePanel({ submittedCode, analysis, selectedNodeId, onN
   };
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between px-4 py-2 border-b border-[#222] shrink-0">
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-mono text-[#999]">{analysis?.language ?? "code"}</span>
-          <span className="text-[#888]">|</span>
-          <span className="text-xs text-[#999]">{lines.length} lines</span>
-        </div>
-        {analysis && (
-          <div className="flex items-center gap-3">
-            {(Object.entries(NODE_CONFIG) as [string, typeof NODE_CONFIG.scope][]).map(([key, cfg]) => (
-              <div key={key} className="flex items-center gap-1.5">
-                <span className="text-xs" style={{ color: `var(--accent-${key})` }}>{cfg.icon}</span>
-                <span className="text-[12px] font-mono text-[#888]">{cfg.label}</span>
-              </div>
-            ))}
-          </div>
-        )}
+    <div className="flex-1 min-h-0 flex flex-col">
+      <div className="flex flex-wrap gap-x-3 gap-y-1 px-6 pb-3 border-b border-line shrink-0 text-[14px] leading-5 text-mute">
+        <span className="basis-full">
+          {analysis ? analysis.language[0].toUpperCase() + analysis.language.slice(1) : "Code"}, {lines.length} {lines.length === 1 ? "line" : "lines"}
+        </span>
+        {analysis && (Object.keys(NODE_CONFIG) as NodeType[]).map((type) => (
+          <span key={type} className="flex items-center gap-1.5">
+            <span style={{ color: `var(--text-${type})` }}><NodeIcon type={type} size={13} /></span>
+            {typeName(type)}
+          </span>
+        ))}
       </div>
 
       <div ref={scrollContainerRef} className="flex-1 overflow-auto font-mono text-sm leading-6">
@@ -139,9 +138,6 @@ export default function CodePanel({ submittedCode, analysis, selectedNodeId, onN
             const highlight = getLineHighlight(lineNum);
             const node = getNodeForLine(lineNum);
             const isBlockStart = node && node.codeRange.startLine === lineNum;
-            const annotation = decisionAnnotations.find((a) => a.line === lineNum);
-            const loopAnnotation = loopAnnotations.find((a) => a.line === lineNum);
-            const parallelAnnotation = parallelAnnotations.find((a) => a.line === lineNum);
 
             const lineNodes = lineNodeMap.get(lineNum);
             const isThisNodeSelected = selectedNodeId
@@ -156,88 +152,55 @@ export default function CodePanel({ submittedCode, analysis, selectedNodeId, onN
               !dimmed &&
               line.includes(highlightedVariable);
 
+            const rowBackground = highlight
+              ? `color-mix(in srgb, ${highlight.colorVar} ${selectedNodeId && isThisNodeSelected ? 18 : 5}%, transparent)`
+              : undefined;
+            const rowBorder = `5px solid ${highlight ? highlight.colorVar : "transparent"}`;
+
             return (
-              <div key={i} data-line={lineNum} style={{ opacity: dimmed ? 0.35 : 1, transition: "opacity 0.15s" }}>
-                {annotation && annotation.node.decision && (
-                  <div
-                    className="flex items-center gap-2 px-4 py-1.5 text-xs border-l-2 ml-12 mr-4 my-1 rounded-r"
-                    style={{ borderColor: "var(--accent-decision)", background: "color-mix(in srgb, var(--accent-decision) 7%, transparent)" }}
-                  >
-                    <span style={{ color: "var(--accent-decision)" }}>⟐</span>
-                    <span className="text-[#888]">
-                      <strong className="text-[#ccc] font-medium">Decision:</strong>{" "}
-                      {annotation.node.decision.chose}
-                      <span className="text-[#999]"> — {annotation.node.decision.because}</span>
-                    </span>
-                  </div>
-                )}
-                {loopAnnotation && loopAnnotation.node.loop && (
-                  <div
-                    className="flex items-center gap-2 px-4 py-1.5 text-xs border-l-2 ml-12 mr-4 my-1 rounded-r"
-                    style={{ borderColor: "var(--accent-process)", background: "color-mix(in srgb, var(--accent-process) 7%, transparent)" }}
-                  >
-                    <span style={{ color: "var(--accent-process)" }}>↻</span>
-                    <span className="text-[#888]">
-                      <strong className="text-[#ccc] font-medium">Iterates:</strong>{" "}
-                      {loopAnnotation.node.loop.iterates}
-                      <span className="text-[#999]"> — {loopAnnotation.node.loop.body}</span>
-                      {loopAnnotation.node.loop.complexity && (
-                        <span className="text-[#666]"> ({loopAnnotation.node.loop.complexity})</span>
-                      )}
-                    </span>
-                  </div>
-                )}
-                {parallelAnnotation && (
-                  <div
-                    className="flex items-center gap-2 px-4 py-1.5 text-xs border-l-2 ml-12 mr-4 my-1 rounded-r"
-                    style={{ borderColor: "color-mix(in srgb, var(--accent-process) 70%, transparent)", background: "color-mix(in srgb, var(--accent-process) 7%, transparent)" }}
-                  >
-                    <span style={{ color: "var(--accent-process)" }}>∥</span>
-                    <span className="text-[#888]">
-                      <strong className="text-[#ccc] font-medium">Parallel:</strong>{" "}
-                      runs concurrently with other nodes in group{" "}
-                      <span className="text-[#999] font-mono">{parallelAnnotation.node.parallelGroupId}</span>
-                    </span>
-                  </div>
-                )}
+              <div key={i} data-line={lineNum} style={{ opacity: dimmed ? 0.72 : 1, transition: "opacity 0.15s" }}>
                 {isBlockStart && highlight && node && (
                   <div
-                    className={`flex items-center gap-1.5 px-4 py-0.5 ml-12 ${analysis ? "cursor-pointer" : ""}`}
-                    style={{ color: highlight.colorVar }}
+                    className={analysis ? "cursor-pointer" : ""}
+                    style={{ background: rowBackground, borderLeft: rowBorder }}
                     onClick={() => { if (analysis) onNodeSelect(node.id === selectedNodeId ? null : node.id); }}
                   >
-                    <span className="text-[12px]">{highlight.icon}</span>
-                    <span className="text-[12px] font-mono tracking-wider opacity-70">{node.label.toUpperCase()}</span>
-                    {node.secondaryNodeIds && node.secondaryNodeIds.length > 0 && analysis && (
-                      <span className="flex items-center gap-0.5 ml-1 opacity-50">
-                        {node.secondaryNodeIds.map((sid) => {
-                          const secondary = analysis.nodes.find((n) => n.id === sid);
-                          if (!secondary) return null;
-                          return (
-                            <span key={sid} title={secondary.label} style={{ color: `var(--accent-${secondary.type})`, fontSize: "8px" }}>
-                              {NODE_CONFIG[secondary.type].icon}
-                            </span>
-                          );
-                        })}
-                      </span>
+                    <div className="flex items-center gap-2 pl-12 pr-4 pt-2 pb-0.5 font-sans text-[14px] leading-[22px]" style={{ color: `var(--text-${node.type})` }}>
+                      <NodeIcon type={node.type} size={13} />
+                      <span>{node.label}</span>
+                      {analysis && node.secondaryNodeIds?.map((sid) => {
+                        const secondary = analysis.nodes.find((n) => n.id === sid);
+                        return secondary && (
+                          <span key={sid} title={`Also part of ${secondary.label}`} style={{ color: `var(--text-${secondary.type})` }}>
+                            <NodeIcon type={secondary.type} size={11} />
+                          </span>
+                        );
+                      })}
+                    </div>
+                    {node.type === "decision" && node.decision && (
+                      <Note title="Decision">{node.decision.chose}. {node.decision.because}</Note>
+                    )}
+                    {node.type === "process" && node.loop && (
+                      <Note title="Repeats">
+                        over {node.loop.iterates}. {node.loop.body}{node.loop.complexity && ` (${node.loop.complexity})`}
+                      </Note>
+                    )}
+                    {node.parallelGroupId && (
+                      <Note title="Parallel">{parallelText(node)}</Note>
                     )}
                   </div>
                 )}
                 <div
-                  className={`flex items-start group transition-colors ${analysis ? "cursor-pointer" : ""} ${highlight ? "hover:bg-white/5" : "hover:bg-white/[0.02]"}`}
+                  className={`flex items-start group transition-colors ${analysis ? "cursor-pointer" : ""} ${highlight ? "hover:bg-raised" : "hover:bg-raised"}`}
                   style={{
                     background: varHighlight
-                      ? `color-mix(in srgb, var(--accent-decision) 18%, ${highlight ? `color-mix(in srgb, ${highlight.colorVar} 10%, transparent)` : "transparent"})`
-                      : highlight
-                      ? `color-mix(in srgb, ${highlight.colorVar} ${isThisNodeSelected ? 10 : 5}%, transparent)`
-                      : undefined,
-                    borderLeft: highlight
-                      ? `3px solid color-mix(in srgb, ${highlight.colorVar} ${isThisNodeSelected ? 70 : 27}%, transparent)`
-                      : "3px solid transparent",
+                      ? "color-mix(in srgb, var(--accent-decision) 34%, transparent)"
+                      : rowBackground,
+                    borderLeft: rowBorder,
                   }}
                   onClick={() => { if (node && analysis) onNodeSelect(node.id === selectedNodeId ? null : node.id); }}
                 >
-                  <span className="w-12 shrink-0 text-right pr-3 select-none text-[#888] text-xs leading-6">{lineNum}</span>
+                  <span className="w-12 shrink-0 text-right pr-3 select-none text-mute text-[14px] leading-6">{lineNum}</span>
                   <pre className="flex-1 pr-4 whitespace-pre">
                     <HighlightedLine code={line} language={language} />
                   </pre>

@@ -14,6 +14,7 @@ declare global {
 interface ChatInputProps {
   onSubmit: (message: string) => void;
   isLoading: boolean;
+  onStop?: () => void;
   variant?: "bottom" | "side";
 }
 
@@ -33,7 +34,7 @@ function escapeHtml(text: string): string {
     .replace(/>/g, "&gt;");
 }
 
-export default function ChatInput({ onSubmit, isLoading, variant = "bottom" }: ChatInputProps) {
+export default function ChatInput({ onSubmit, isLoading, onStop, variant = "bottom" }: ChatInputProps) {
   const [input, setInput] = useState("");
   const [highlightedHtml, setHighlightedHtml] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -96,18 +97,16 @@ export default function ChatInput({ onSubmit, isLoading, variant = "bottom" }: C
   if (variant === "side") {
     return (
       <div className="flex-1 flex flex-col overflow-hidden">
-        <div className="px-4 pt-4 pb-2 shrink-0">
-          <span className="text-[12px] font-mono text-[#999] tracking-wider">
-            PASTE CODE OR ASK A QUESTION
-          </span>
-        </div>
+        <label htmlFor="code-input" className="block px-6 pt-5 pb-2 shrink-0 text-[15px] font-semibold text-ink">
+          Paste code or ask a question
+        </label>
 
         <div className="relative flex-1 overflow-hidden">
           {/* Syntax-highlighted overlay (behind textarea) */}
           <div
             ref={highlightRef}
             aria-hidden="true"
-            className="absolute inset-0 px-4 py-2 text-sm font-mono leading-6 overflow-hidden pointer-events-none"
+            className="absolute inset-0 px-6 py-2 text-[15px] text-ink font-mono leading-6 overflow-hidden pointer-events-none"
             style={{ whiteSpace: "pre-wrap", tabSize: 2 }}
             dangerouslySetInnerHTML={{
               __html: highlightedHtml || escapeHtml(input),
@@ -116,6 +115,7 @@ export default function ChatInput({ onSubmit, isLoading, variant = "bottom" }: C
 
           {/* Transparent textarea on top */}
           <textarea
+            id="code-input"
             ref={textareaRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -123,27 +123,21 @@ export default function ChatInput({ onSubmit, isLoading, variant = "bottom" }: C
             onScroll={syncScroll}
             placeholder="Input your code here."
             disabled={isLoading}
-            className="absolute inset-0 w-full h-full bg-transparent px-4 py-2 text-sm leading-6 placeholder-[#666] resize-none focus:outline-none font-mono"
-            style={{ color: input ? "transparent" : undefined, caretColor: "#d4d4d4" }}
+            className="absolute inset-0 w-full h-full bg-transparent px-6 py-2 text-[15px] leading-6 text-ink placeholder-mute resize-none focus:outline-none font-mono"
+            style={{ color: input ? "transparent" : undefined, caretColor: "var(--ink)" }}
             spellCheck={false}
           />
 
         </div>
 
-        <div className="shrink-0 p-4 border-t border-[#222]">
+        <div className="shrink-0 px-6 py-5">
           <button
-            onClick={handleSubmit}
-            disabled={!input.trim() || isLoading}
-            className="w-full py-2.5 rounded-lg text-sm font-medium transition-all disabled:opacity-30 disabled:cursor-not-allowed bg-white text-black hover:bg-[#ddd] active:scale-[0.98]"
+            type="button"
+            onClick={isLoading ? onStop : handleSubmit}
+            disabled={!isLoading && !input.trim()}
+            className="w-full min-h-[52px] rounded text-[16px] font-bold transition-colors bg-ink text-canvas hover:bg-soft disabled:bg-raised disabled:text-mute disabled:cursor-not-allowed"
           >
-            {isLoading ? (
-              <span className="flex items-center justify-center gap-2">
-                <span className="w-3.5 h-3.5 border-2 border-black/30 border-t-black rounded-full animate-spin" />
-                Analyzing
-              </span>
-            ) : (
-              "Analyze"
-            )}
+            {isLoading ? "Stop" : "Analyze"}
           </button>
         </div>
       </div>
@@ -151,7 +145,7 @@ export default function ChatInput({ onSubmit, isLoading, variant = "bottom" }: C
   }
 
   return (
-    <div className="border-t border-[#222] bg-[#0a0a0a]">
+    <div className="border-t border-line bg-panel">
       <div className="flex items-end gap-3 p-4">
         <textarea
           ref={textareaRef}
@@ -161,7 +155,7 @@ export default function ChatInput({ onSubmit, isLoading, variant = "bottom" }: C
           placeholder="Paste code or describe a coding problem..."
           disabled={isLoading}
           rows={1}
-          className="flex-1 bg-[#151515] border border-[#2a2a2a] rounded-lg px-4 py-3 text-sm text-[#d4d4d4] placeholder-[#777] resize-none focus:outline-none focus:border-[#555] transition-colors font-mono disabled:opacity-50"
+          className="flex-1 bg-raised border border-line rounded-lg px-4 py-3 text-sm text-ink placeholder-mute resize-none focus:outline-none focus:border-edge transition-colors font-mono disabled:opacity-50"
         />
         <button
           onClick={handleSubmit}

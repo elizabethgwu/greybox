@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@125,800&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -18,6 +18,24 @@
   --accent-process: #4A90D9;  /* 6.0:1 AA */
   --accent-output: #4CAF7D;   /* 7.7:1 AA */
   --accent-decision: #E5A832; /* 8.2:1 AAA */
+  /* Surfaces and text */
+  --canvas: #15181D;
+  --panel: #1D2127;
+  --raised: #272C34;
+  --line: #343943;
+  --edge: #5C6471;
+  --ink: #F2F3F5;
+  --soft: #D5D9DF;
+  --mute: #A3AAB5;
+  --wire: #8E959F;
+  --wire-on: #FFFFFF;
+  /* Accents lightened for small text on --panel */
+  --text-scope: #F08080;
+  --text-process: #7DB2EA;
+  --text-output: #6CC998;
+  --text-decision: #E5A832;
+  --on-accent: #111317; /* text on a solid accent block */
+  --depth: 50%;         /* how dark a block's underside is */
 }
 
 /* Colorblind mode — Wong (2011) palette, all ≥6:1 against #0a0a0a */
@@ -26,6 +44,10 @@ html.colorblind {
   --accent-process: #E69F00;  /* orange      8.2:1 AAA */
   --accent-output: #009E73;   /* teal        6.3:1 AA  */
   --accent-decision: #CC79A7; /* pink-purple 6.2:1 AA  */
+  --text-scope: var(--accent-scope);
+  --text-process: var(--accent-process);
+  --text-output: #2FB68C;
+  --text-decision: #DB93BC;
 }
 
 /* Light mode — warm beige palette
@@ -47,6 +69,22 @@ html.light {
   --accent-process: #0066CC;  /* Bauhaus blue  4.8:1 AA */
   --accent-output: #007800;   /* primary green 4.9:1 AA */
   --accent-decision: #AA5500; /* amber-orange  4.5:1 AA */
+  --canvas: #f0ebe3;
+  --panel: #f7f3ed;
+  --raised: #e6e0d7;
+  --line: #ddd7cc;
+  --edge: #968b7b;
+  --ink: #1c1a17;
+  --soft: #3a3228;
+  --mute: #564d3f;
+  --wire: #7d7263;
+  --wire-on: #1c1a17;
+  --text-scope: #B80000;
+  --text-process: #005DBB;
+  --text-output: #006A00;
+  --text-decision: #944A00;
+  --on-accent: #ffffff;
+  --depth: 62%;
 }
 
 /* Light + colorblind — Wong hues at max vibrance, ≥4.5:1 on beige */
@@ -55,11 +93,13 @@ html.light.colorblind {
   --accent-process: #A05000;  /* orange        5.0:1 AA */
   --accent-output: #007A60;   /* teal          4.7:1 AA */
   --accent-decision: #A04880; /* pink-purple   4.9:1 AA */
+  --text-scope: #005C90;
+  --text-process: #8C4600;
+  --text-output: #00664F;
+  --text-decision: #8E3D70;
 }
 
 html.light body {
-  background: #f0ebe3;
-  color: #1c1a17;
   -webkit-font-smoothing: subpixel-antialiased;
   -moz-osx-font-smoothing: auto;
 }
@@ -202,7 +242,8 @@ html.light ::-webkit-scrollbar-thumb:hover { background: #b8b1a6; }
   width: 4px;
   flex-shrink: 0;
   cursor: col-resize;
-  background-color: #222;
+  background-color: var(--panel);
+  border-left: 1px solid var(--line);
   transition: background-color 0.15s;
 }
 .resize-handle:hover {
@@ -220,8 +261,8 @@ html {
 body {
   margin: 0;
   padding: 0;
-  background: var(--bg-primary);
-  color: var(--fg-primary);
+  background: var(--canvas);
+  color: var(--ink);
   font-family: 'DM Sans', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -236,11 +277,11 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #333;
+  background: var(--edge);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #555;
+  background: var(--mute);
 }
 
 /* Code styling */
@@ -270,3 +311,57 @@ pre, code {
   animation: fade-in 0.3s ease-out;
 }
 
+
+:focus-visible {
+  outline: 2px solid var(--accent-process);
+  outline-offset: 2px;
+}
+
+/* ── On/off switch ─────────────────────────────────────────────── */
+.switch {
+  display: block;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border: 1px solid var(--wire);
+  border-radius: 11px;
+  background: var(--canvas);
+}
+.switch::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--mute);
+  transition: transform 0.15s;
+}
+[aria-checked="true"] .switch { background: var(--ink); border-color: var(--ink); }
+[aria-checked="true"] .switch::before { background: var(--canvas); transform: translateX(16px); }
+
+/* ── Cat ───────────────────────────────────────────────────────── */
+.cat-walk .cat-a { animation: cat-a 0.44s steps(1) infinite; }
+.cat-walk .cat-b { animation: cat-b 0.44s steps(1) infinite; }
+@keyframes cat-a { 0% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes cat-b { 0% { opacity: 0; } 50% { opacity: 1; } }
+
+/* ── Start screen ──────────────────────────────────────────────── */
+.box-wrap { container-type: inline-size; flex: 1 1 600px; max-width: 610px; min-width: 0; }
+.box-art { position: relative; height: 686px; }
+.box-pic { position: absolute; left: 0; top: 0; width: 410px; height: 686px; }
+.box-cat { position: absolute; left: 36.6%; top: 1.2%; width: 26.8%; height: 10.8%; }
+.box-label { position: absolute; left: 414px; width: 196px; }
+.box-label .box-mini { display: none; }
+@container (max-width: 599px) {
+  .box-art { height: auto; }
+  .box-pic { position: relative; width: 100%; max-width: 300px; height: auto; aspect-ratio: 410 / 686; margin: 0 auto 24px; }
+  .box-lead { display: none; }
+  .box-list { display: flex; flex-direction: column; gap: 16px; }
+  .box-label { position: static; width: auto; display: flex; gap: 16px; }
+  .box-label .box-mini { display: block; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch::before { transition: none; }
+  .cat-walk .cat-a, .cat-walk .cat-b, .animate-fade-in { animation: none; }
+}

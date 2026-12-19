@@ -2,22 +2,25 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import * as d3 from "d3";
-import { CodeNode, CodeEdge, NODE_CONFIG } from "@/lib/types";
+import { CodeNode, CodeEdge } from "@/lib/types";
+import { Chevron, MINI_SHAPE } from "@/components/NodeGlyph";
 
 interface MiniMapProps {
   nodes: CodeNode[];
   edges: CodeEdge[];
   selectedNodeId: string | null;
   onNodeSelect: (nodeId: string) => void;
-  colorblindMode?: boolean;
+  defaultCollapsed?: boolean;
 }
 
-export default function MiniMap({ nodes, edges, selectedNodeId, onNodeSelect, colorblindMode = false }: MiniMapProps) {
+export default function MiniMap({ nodes, edges, selectedNodeId, onNodeSelect, defaultCollapsed = false }: MiniMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const W = 200;
-  const H = 160;
+  const H = 132;
 
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
+  // Fold away when the map gets too narrow for both, and come back when there is room
+  useEffect(() => setCollapsed(defaultCollapsed), [defaultCollapsed]);
 
   // Drag state — default to bottom-left so it doesn't clash with NodeInspector on the right
   const [pos, setPos] = useState({ bottom: 16, left: 16 });
@@ -91,7 +94,7 @@ export default function MiniMap({ nodes, edges, selectedNodeId, onNodeSelect, co
 
     const nodePositions = new Map<string, { x: number; y: number }>();
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-    const padX = 30, padY = 24;
+    const padX = 30, padY = 18;
     const gapY = layers.length > 1 ? (H - padY * 2) / (layers.length - 1) : 0;
 
     layers.forEach((layer, li) => {
@@ -112,50 +115,45 @@ export default function MiniMap({ nodes, edges, selectedNodeId, onNodeSelect, co
       svg.append("line")
         .attr("x1", s.x).attr("y1", s.y)
         .attr("x2", t.x).attr("y2", t.y)
-        .attr("stroke", "#333")
-        .attr("stroke-width", 1);
+        .style("stroke", "var(--wire)")
+        .attr("stroke-width", 1.5);
     });
 
     // Nodes
     nodePositions.forEach((pos, id) => {
       const node = nodeMap.get(id);
       if (!node) return;
-      const config = NODE_CONFIG[node.type];
       const isSelected = id === selectedNodeId;
-      const r = isSelected ? 8 : 6;
-
-      const colorVar = `var(--accent-${node.type})`;
-      svg.append("circle")
-        .attr("cx", pos.x)
-        .attr("cy", pos.y)
-        .attr("r", r)
-        .attr("stroke-width", isSelected ? 2 : 1)
-        .attr("cursor", "pointer")
-        .style("fill", isSelected ? colorVar : `color-mix(in srgb, ${colorVar} 40%, transparent)`)
-        .style("stroke", isSelected ? "#fff" : colorVar)
+      const g = svg.append("g").attr("transform", `translate(${pos.x}, ${pos.y})`)
+        .attr("cursor", "pointer").attr("role", "button").attr("aria-label", `Select ${node.label}`)
         .on("click", () => onNodeSelect(id));
+      g.append("rect").attr("x", -14).attr("y", -12).attr("width", 28).attr("height", 24).attr("fill", "transparent");
+      g.append("path").attr("d", MINI_SHAPE[node.type]).attr("transform", "scale(0.5) translate(-22, -13)")
+        .attr("stroke-width", 4).style("fill", `var(--accent-${node.type})`).style("stroke", isSelected ? "var(--wire-on)" : "transparent");
     });
-  }, [nodes, edges, selectedNodeId, onNodeSelect, colorblindMode]);
+  }, [nodes, edges, selectedNodeId, onNodeSelect]);
 
   if (nodes.length === 0) return null;
 
   return (
     <div
-      className="absolute rounded-lg overflow-hidden border border-[#333] bg-[#111]/90 backdrop-blur-sm select-none"
+      className="absolute rounded-md overflow-hidden border border-edge bg-panel shadow-2xl select-none max-[860px]:hidden"
       style={{ bottom: pos.bottom, left: pos.left }}
     >
       <div
-        className="px-3 py-1.5 border-b border-[#333] flex items-center gap-2 cursor-grab active:cursor-grabbing"
+        className="pl-3.5 bg-raised flex items-center justify-between cursor-grab active:cursor-grabbing"
         onMouseDown={handleMouseDown}
       >
-        <span className="text-[12px] font-mono tracking-wider text-[#888] uppercase">Minimap</span>
+        <span className="text-[14px] font-semibold text-ink">Minimap</span>
         <button
-          className="text-[#888] hover:text-[#ccc] text-[12px] ml-auto leading-none"
+          type="button"
+          aria-expanded={!collapsed}
+          className="w-11 h-11 flex items-center justify-center text-soft hover:text-ink"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => setCollapsed((c) => !c)}
           aria-label={collapsed ? "Expand minimap" : "Collapse minimap"}
         >
-          {collapsed ? "▲" : "▼"}
+          <Chevron open={!collapsed} />
         </button>
       </div>
       <svg ref={svgRef} width={W} height={H} style={{ display: collapsed ? "none" : "block" }} />
