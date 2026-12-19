@@ -34,7 +34,11 @@
   --text-process: #7DB2EA;
   --text-output: #6CC998;
   --text-decision: #E5A832;
-  --on-accent: #111317; /* text on a solid accent block */
+  /* Text on a solid block: a dark tint of its color, 4.5:1 or better */
+  --on-scope: #380505;
+  --on-process: #062546;
+  --on-output: #042D18;
+  --on-decision: #4C3406;
   --depth: 50%;         /* how dark a block's underside is */
 }
 
@@ -48,55 +52,46 @@ html.colorblind {
   --text-process: var(--accent-process);
   --text-output: #2FB68C;
   --text-decision: #DB93BC;
+  --on-scope: #063550;
+  --on-process: #443106;
+  --on-output: #03281E;
+  --on-decision: #570734;
 }
 
-/* Light mode — warm beige palette
-   All text colors verified ≥4.5:1 against both the base (#f0ebe3, lum 0.850)
-   and the darkest card bg (#e1dbd1) per WCAG AA.
-   Accent colors are maximum-vibrance Swiss primaries that still clear 4.5:1 on beige. */
+/* Light mode: a light version of dark mode's blue-grey. Blocks and the text on them
+   keep their dark mode colors. Small text is at least 4.5:1 on every surface,
+   including tinted code rows. */
 html.light {
   color-scheme: light;
-  --bg-primary: #f0ebe3;
-  --bg-secondary: #f7f3ed;
-  --bg-tertiary: #ede8e0;
-  --fg-primary: #1c1a17;
-  --fg-secondary: #3a3228;
-  --fg-muted: #564d3f;
-  --fg-dim: #64594e;
-  --border-color: #ddd7cc;
-  /* Swiss primary accents — brightest possible while ≥4.5:1 on #f0ebe3 */
-  --accent-scope: #CC0000;    /* Swiss red     5.1:1 AA */
-  --accent-process: #0066CC;  /* Bauhaus blue  4.8:1 AA */
-  --accent-output: #007800;   /* primary green 4.9:1 AA */
-  --accent-decision: #AA5500; /* amber-orange  4.5:1 AA */
-  --canvas: #f0ebe3;
-  --panel: #f7f3ed;
-  --raised: #e6e0d7;
-  --line: #ddd7cc;
-  --edge: #968b7b;
-  --ink: #1c1a17;
-  --soft: #3a3228;
-  --mute: #564d3f;
-  --wire: #7d7263;
-  --wire-on: #1c1a17;
-  --text-scope: #B80000;
-  --text-process: #005DBB;
-  --text-output: #006A00;
-  --text-decision: #944A00;
-  --on-accent: #ffffff;
-  --depth: 62%;
+  --bg-primary: #E9ECF0;
+  --bg-secondary: #F8F9FB;
+  --bg-tertiary: #DEE2E8;
+  --fg-primary: #15181D;
+  --fg-secondary: #30363F;
+  --fg-muted: #4D5561;
+  --fg-dim: #4D5561;
+  --border-color: #CDD3DB;
+  --canvas: #E9ECF0;
+  --panel: #F8F9FB;
+  --raised: #DEE2E8;
+  --line: #CDD3DB;
+  --edge: #7C8592;
+  --ink: #15181D;
+  --soft: #30363F;
+  --mute: #4D5561;
+  --wire: #69727F;
+  --wire-on: #15181D;
+  --text-scope: #C02222;
+  --text-process: #2465AA;
+  --text-output: #306F4F;
+  --text-decision: #835C11;
 }
 
-/* Light + colorblind — Wong hues at max vibrance, ≥4.5:1 on beige */
 html.light.colorblind {
-  --accent-scope: #0066A0;    /* sky blue      5.3:1 AA */
-  --accent-process: #A05000;  /* orange        5.0:1 AA */
-  --accent-output: #007A60;   /* teal          4.7:1 AA */
-  --accent-decision: #A04880; /* pink-purple   4.9:1 AA */
-  --text-scope: #005C90;
-  --text-process: #8C4600;
-  --text-output: #00664F;
-  --text-decision: #8E3D70;
+  --text-scope: #14699A;
+  --text-process: #835D07;
+  --text-output: #067254;
+  --text-decision: #A33E76;
 }
 
 html.light body {
@@ -105,14 +100,12 @@ html.light body {
 }
 
 /* ── Prism light theme (prism.css) token overrides ─────────────────
-   prism.css defaults fail on beige — all values below verified ≥4.5:1
-   against #f0ebe3 (lum 0.850) and darkest card bg #e1dbd1 (lum 0.775). */
+   Darkened to stay at least 4.5:1 on the code panel, tinted rows included. */
 
-/* slategray (#708090) → 3.5:1 ✗  →  #5a6878  4.95:1 ✓ */
 html.light .token.comment,
 html.light .token.prolog,
 html.light .token.doctype,
-html.light .token.cdata { color: #5a6878 !important; }
+html.light .token.cdata { color: #525F6E !important; }
 
 /* #999999 → 2.5:1 ✗  →  #626262  5.36:1 ✓ */
 html.light .token.punctuation { color: #626262 !important; }
@@ -234,8 +227,8 @@ html.light .hover\:bg-white\/\[0\.02\]:hover  { background-color: rgba(0,0,0,0.0
 html.light .bg-white\/\[0\.02\]               { background-color: rgba(0,0,0,0.02) !important; }
 
 /* ── Scrollbar ─────────────────────────────────────────────────── */
-html.light ::-webkit-scrollbar-thumb       { background: #cdc7bc; }
-html.light ::-webkit-scrollbar-thumb:hover { background: #b8b1a6; }
+html.light ::-webkit-scrollbar-thumb       { background: #B3BAC5; }
+html.light ::-webkit-scrollbar-thumb:hover { background: var(--edge); }
 
 /* Resize handle — uses CSS variable so colorblind mode works */
 .resize-handle {
@@ -313,7 +306,7 @@ pre, code {
 
 
 :focus-visible {
-  outline: 2px solid var(--accent-process);
+  outline: 2px solid var(--text-process);
   outline-offset: 2px;
 }
 
@@ -338,6 +331,12 @@ pre, code {
 }
 [aria-checked="true"] .switch { background: var(--ink); border-color: var(--ink); }
 [aria-checked="true"] .switch::before { background: var(--canvas); transform: translateX(16px); }
+
+/* ── Blocks on the map ─────────────────────────────────────────── */
+.block-face { fill: var(--face); stroke: transparent; stroke-width: 3; }
+/* A darker rim keeps pale blocks clear on a light background */
+html.light .block-face { stroke: color-mix(in srgb, var(--face) 62%, black); stroke-width: var(--rim, 1.5); }
+html .block-face.is-selected { stroke: var(--wire-on); stroke-width: var(--rim-on, 3); }
 
 /* ── Start screen ──────────────────────────────────────────────── */
 .box-wrap { container-type: inline-size; flex: 1 1 600px; max-width: 610px; min-width: 0; }

@@ -371,11 +371,10 @@ export default function NodeMap({
 
       g.append("path").attr("d", undersidePath(node.type, node.w, node.h))
         .style("fill", `color-mix(in srgb, ${color} var(--depth), black)`);
-      g.append("path").attr("class", "node-face").attr("d", shapePath(node.type, node.w, node.h))
-        .attr("stroke-width", 3).attr("stroke-linejoin", "round")
-        .style("fill", color).style("stroke", selected ? "var(--wire-on)" : "transparent");
+      g.append("path").attr("class", `node-face block-face ${selected ? "is-selected" : ""}`).attr("d", shapePath(node.type, node.w, node.h))
+        .attr("stroke-linejoin", "round").style("--face", color);
 
-      const textG = g.append("g").attr("pointer-events", "none").style("color", "var(--on-accent)");
+      const textG = g.append("g").attr("pointer-events", "none").style("color", `var(--on-${node.type})`);
       const top = -((node.lines.length * 20 + 18) / 2) + 10;
       node.lines.forEach((line, i) => {
         const lineY = top + i * 20;

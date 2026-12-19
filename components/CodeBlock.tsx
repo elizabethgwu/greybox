@@ -60,7 +60,7 @@ export default function CodeBlock({ code, language = "javascript", maxLines, cla
         </code>
       </pre>
       {truncated && (
-        <p className="text-[11px] font-mono text-[#888] pt-1">
+        <p className="text-[14px] text-mute pt-1">
           …{lines.length - maxLines!} more lines
         </p>
       )}

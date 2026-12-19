@@ -128,8 +128,8 @@ export default function MiniMap({ nodes, edges, selectedNodeId, onNodeSelect, de
         .attr("cursor", "pointer").attr("role", "button").attr("aria-label", `Select ${node.label}`)
         .on("click", () => onNodeSelect(id));
       g.append("rect").attr("x", -14).attr("y", -12).attr("width", 28).attr("height", 24).attr("fill", "transparent");
-      g.append("path").attr("d", MINI_SHAPE[node.type]).attr("transform", "scale(0.5) translate(-22, -13)")
-        .attr("stroke-width", 4).style("fill", `var(--accent-${node.type})`).style("stroke", isSelected ? "var(--wire-on)" : "transparent");
+      g.append("path").attr("class", `block-face ${isSelected ? "is-selected" : ""}`).attr("d", MINI_SHAPE[node.type]).attr("transform", "scale(0.5) translate(-22, -13)")
+        .style("--face", `var(--accent-${node.type})`).style("--rim", 2).style("--rim-on", 4);
     });
   }, [nodes, edges, selectedNodeId, onNodeSelect]);
 
